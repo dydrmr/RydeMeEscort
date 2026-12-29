@@ -10,7 +10,7 @@ Leonida, get them there in one piece, and live with the reviews.
 ## Install
 1. You need [ViceHook](https://github.com/0x000NULL/vicehook). Use the newest version: 0.33.0 or newer has everything the mod
    uses; with an older one some features are missing.
-2. Download [`RydeMeEscort.asi`](https://github.com/dydrmr/RydeMeEscort/releases/latest/download/RydeMeEscort.asi) and copy it into
+2. Download [`RydeMeEscort.asi`](https://github.com/dydrmr/RydeMeEscort/raw/main/RydeMeEscort.asi) and copy it into
    your mods folder, beside `ViceHook.dll`.
 3. Start the game, or press Insert to reload plugins while it runs.
 
