@@ -2,8 +2,12 @@
 
 ![RydeMe Escort: ride-share missions for GTA VI](docs/cover.jpg)
 
-A ViceHook plugin for GTA VI (build 1.0.2.1) that lets you drive for RydeMe. Log on in your own car, pick up Ryders all over
-Leonida, get them there in one piece, and live with the reviews.
+A ViceHook plugin for GTA VI (build 1.0.2.1) that lets you drive for RydeMe. Log on in your own car, pick up Ryders around
+Vice City, get them there in one piece, and live with the reviews.
+
+> [!NOTE]
+> **Coverage area:** right now, the pickup and drop-off places focus on Vice City. Future updates will expand to other parts of
+> Leonida.
 
 > **Disclaimer:** This mod was created with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool.
 
@@ -32,7 +36,7 @@ Stop at the marker to pick up and to drop off. Drive smoothly, don't crash and d
 stars, your tip and what they write about you.
 
 ## What's in it
-- 2,270 pickup and drop-off places, with Ryders who fit the place and the hour: flights, beaches, bars, offices, homes.
+- 2,270 pickup and drop-off places, focused on Vice City for now, with Ryders who fit the place and the hour: flights, beaches, bars, offices, homes.
 - Surge pricing by neighbourhood, day, hour and rain.
 - Fares, fees and tips paid as real game money, into BuckMe or in cash.
 - Premium Escort: expensive cars in good condition earn more.

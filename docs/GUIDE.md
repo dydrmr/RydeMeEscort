@@ -4,6 +4,12 @@ Everything the mod does, every setting, and how to build it. For a short introdu
 
 With debug on (off by default, see Settings) a window at the lower right shows X, Y, Z and heading (radians).
 
+## Coverage area
+
+Right now, the pickup and drop-off places focus on Vice City. Future updates will expand to other parts of Leonida. Where there is
+no place within 1.5 km of you, you can't log on: the app says you're outside the escorting zone. You can
+add places of your own, see "Collecting locations".
+
 ## Missions
 
 Sit at the wheel of a vehicle with at least 3 passenger seats and rear doors, alone, and press **M**. (A car whose back
