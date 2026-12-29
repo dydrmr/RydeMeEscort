@@ -69,4 +69,12 @@ Built on [ViceHook](https://github.com/0x000NULL/vicehook) by Ethan Aldrich. The
 come from [Street Names](https://github.com/DarthPotato/street-names). All third-party material and its terms are in
 [NOTICE.md](NOTICE.md).
 
+## License
+[PolyForm Noncommercial 1.0.0](LICENSE.md): you may use, change and share the mod and its code for any noncommercial purpose. Whoever
+gets a copy from you must also get the license (or its [address](https://polyformproject.org/licenses/noncommercial/1.0.0)) and this line:
+
+> Required Notice: Copyright 2026 dydrmr (https://github.com/dydrmr/RydeMeEscort)
+
+Third-party material, listed in [NOTICE.md](NOTICE.md), keeps its own terms.
+
 Not made, endorsed or supported by Rockstar Games or Take-Two Interactive.

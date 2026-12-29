@@ -1,4 +1,11 @@
-# Third-party material
+# Notices
+
+Required Notice: Copyright 2026 dydrmr (https://github.com/dydrmr/RydeMeEscort)
+
+The PolyForm Noncommercial License 1.0.0 in `LICENSE.md` covers this mod's own code, texts, sounds and location list. It doesn't
+cover the third-party material below, which keeps its own terms, or anything that belongs to the game.
+
+## Third-party material
 
 `SDK/` is the SDK folder of the ViceHook 0.9.0 release (MIT, https://github.com/0x000NULL/vicehook, Copyright (c) 2026
 Ethan Aldrich: `SDK/LICENSE-ViceHook.txt`).
