@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include <cstdio>
+#include <cstdlib>
 
 #include <cmath>
 
@@ -124,6 +125,39 @@ void glass(const Card& c, float W, float H) {
 void setFrosted(bool on) { g_frosted = on; }
 void setHudScale(float scale) { g_hudScale = scale; }
 
+// The animations' clocks: how far MS is through LASTING milliseconds that start at FROM, 0..1.
+float through(std::uint64_t ms, float from, float lasting) {
+    return std::clamp((static_cast<float>(ms) - from) / lasting, 0.0f, 1.0f);
+}
+float easeOut(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
+float smooth(float t) { return t * t * (3 - 2 * t); }
+float bump(float t) { return std::sin(t * 3.1415926f); }  // up and back down
+unsigned mixed(unsigned a, unsigned z, float t) {  // from one colour to another, channel by channel
+    unsigned out = 0;
+    for (int sh = 0; sh < 32; sh += 8) {
+        const float x = static_cast<float>((a >> sh) & 0xFF), y = static_cast<float>((z >> sh) & 0xFF);
+        out |= static_cast<unsigned>(x + (y - x) * t) << sh;
+    }
+    return out;
+}
+
+// The figure in S ("$1,234", "6", "2.3 mi") on its way up from 0, T 0..1 of the way: written as the whole one is.
+std::string counted(const std::string& s, float t) {
+    const std::size_t from = s.find_first_of("0123456789");
+    if (t >= 1 || from == std::string::npos) return s;
+    std::size_t to = s.find_first_not_of("0123456789,.", from);
+    if (to == std::string::npos) to = s.size();
+    std::string digits = s.substr(from, to - from);
+    digits.erase(std::remove(digits.begin(), digits.end(), ','), digits.end());
+    const std::size_t dot = digits.find('.');
+    const int decimals = dot == std::string::npos ? 0 : static_cast<int>(digits.size() - dot - 1);
+    char text[48];
+    std::snprintf(text, sizeof text, "%.*f", decimals, std::strtod(digits.c_str(), nullptr) * static_cast<double>(t));
+    std::string now = text;
+    for (int i = static_cast<int>(std::min(now.find('.'), now.size())) - 3; i > 0; i -= 3) now.insert(static_cast<std::size_t>(i), ",");
+    return s.substr(0, from) + now + s.substr(to);
+}
+
 // The brand's scale for a score 0..1: cyan when good (1), violet at 0.75, pink from 0.5 (the score chart, the rating
 // panel's bars).
 unsigned brandColour(float score) {
@@ -143,6 +177,7 @@ unsigned brandColour(float score) {
 // listing them ("Fare $52 + Surge $16 + Airport fee $5", surge in pink), wrapped onto more lines if it is too long.
 // Returns the height it takes (0 without a fare).
 unsigned scoreColour(float score);
+unsigned faded(unsigned rgba, float opacity);
 void statsPage(const Card& c, const AppCard& app);
 void onboarding(const Card& c, const AppCard& app);
 void mailPage(const Card& c, const AppCard& app);
@@ -171,8 +206,12 @@ float scoreSection(const Card& c, const Panel& panel, float top, float W, float 
     const unsigned nowColour = brandColour(now / 100);
     const float mid = top + 1 + 8 + headRow / 2;
     c.text("Ryde score", pad, mid - Card::kCap * 13 / 2, 13, kCardMuted, false);
-    if (!panel.scoreNote.empty())
-        c.text(panel.scoreNote, pad + c.width("Ryde score", 13) + 10, mid - Card::kCap * 13 / 2, 13, kBar, false);
+    if (!panel.scoreNote.empty()) {  // pops in (from a little large), and fades out in its last half second
+        const float in = easeOut(through(panel.scoreNoteMs, 0, 220));
+        const float out = through(panel.scoreNoteMs, static_cast<float>(kScoreNoteMs) - 500, 500), size = 13 * (1.3f - 0.3f * in);
+        c.text(panel.scoreNote, pad + c.width("Ryde score", 13) + 10, mid - Card::kCap * size / 2, size,
+               faded(kBar, (0.35f + 0.65f * in) * (1 - out)), false);
+    }
     char text[16];
     std::snprintf(text, sizeof(text), "%.0f", now);
     c.text(text, W - pad, mid - Card::kCap * 18 / 2, 18, now >= 90 ? kCardText : nowColour, true, true);
@@ -281,27 +320,34 @@ float missionPanelPass(const Panel& panel, bool dry) {
     // The big headline (mostly lower case, with descenders) looks low when its capitals are centred on the small
     // trip text: in game it needed raising. Its icon moves with it.
     constexpr float kHeadlineLift = 2.5f;
-    float x = pad;
-    if (panel.glyph != Glyph::None) {
-        const bool arrow = panel.glyph == Glyph::Arrow;
-        const int dir = ((panel.arrow % 8) + 8) % 8;
-        const float size = arrow ? 21 : 19.5f, top = bodyTop + (arrow ? 15 : 16.5f) - kHeadlineLift, left = pad + (arrow ? 0.5f : 2);
-        const game::Icon icon = arrow ? kArrows[dir] : game::Icon::Chevrons;
-        if (!dry && !game::drawIcon(icon, (c.x0 + left * c.k) / c.s.w, (c.y0 + top * c.k) / c.s.h, size * c.k / c.s.w, size * c.k / c.s.h))
-            c.text(arrow ? kArrowText[dir] : "\xE2\x8C\x84", left, capTop, 24, arrow ? kBar : kCardCyan, false, true);
-        x = pad + 35.5f;
-    }
+    const float middle = capTop + Card::kCap * 24 / 2;
     const float tripWidth = (panel.trip.empty() ? 0 : c.width(panel.trip, 13) + 12) + (panel.spinner ? 30 : 0);
-    float bigSize = 24;
-    const float room = W - pad - tripWidth - x - (panel.headlineNote.empty() ? 0 : c.width(panel.headlineNote, 14) + 8);
-    while (bigSize > 18 && c.width(panel.headline, bigSize) > room) bigSize -= 1;
-    const std::string big = c.fit(panel.headline, bigSize, room);
-    // The headline and the trip length share a centre line (the middle of their capitals); the note sits on the
-    // headline's baseline.
-    const float middle = capTop + Card::kCap * 24 / 2, bigTop = middle - Card::kCap * bigSize / 2 - kHeadlineLift;
-    c.text(big, x, bigTop, bigSize, panel.warning ? kCardWarning : kCardText, false, true);
-    if (!panel.headlineNote.empty())
-        c.text(panel.headlineNote, x + c.width(big, bigSize) + 8, bigTop + Card::kCap * (bigSize - 14), 14, kCardMuted, false);
+    const auto headline = [&](const Headline& h, float opacity) {
+        if (opacity <= 0) return;
+        float x = pad;
+        if (h.glyph != Glyph::None) {
+            const bool arrow = h.glyph == Glyph::Arrow;
+            const int dir = ((h.arrow % 8) + 8) % 8;
+            const float size = arrow ? 21 : 19.5f, top = bodyTop + (arrow ? 15 : 16.5f) - kHeadlineLift, left = pad + (arrow ? 0.5f : 2);
+            const game::Icon icon = arrow ? kArrows[dir] : game::Icon::Chevrons;
+            if (!dry && !game::drawIcon(icon, (c.x0 + left * c.k) / c.s.w, (c.y0 + top * c.k) / c.s.h, size * c.k / c.s.w, size * c.k / c.s.h, opacity))
+                c.text(arrow ? kArrowText[dir] : "\xE2\x8C\x84", left, capTop, 24, faded(arrow ? kBar : kCardCyan, opacity), false, true);
+            x = pad + 35.5f;
+        }
+        float bigSize = 24;
+        const float room = W - pad - tripWidth - x - (h.note.empty() ? 0 : c.width(h.note, 14) + 8);
+        while (bigSize > 18 && c.width(h.text, bigSize) > room) bigSize -= 1;
+        const std::string big = c.fit(h.text, bigSize, room);
+        // The headline and the trip length share a centre line (the middle of their capitals); the note sits on the
+        // headline's baseline.
+        const float bigTop = middle - Card::kCap * bigSize / 2 - kHeadlineLift;
+        c.text(big, x, bigTop, bigSize, faded(h.warning ? kCardWarning : kCardText, opacity), false, true);
+        if (!h.note.empty())
+            c.text(h.note, x + c.width(big, bigSize) + 8, bigTop + Card::kCap * (bigSize - 14), 14, faded(kCardMuted, opacity), false);
+    };
+    // One headline gives way to the next: the old one is nearly gone before the new one is readable (never two at once).
+    headline(panel.headlineBefore, 1 - through(static_cast<std::uint64_t>(panel.headlineSwap * 1000), 0, 500));
+    headline(panel.headline, through(static_cast<std::uint64_t>(panel.headlineSwap * 1000), 350, 650));
     if (!panel.trip.empty()) c.text(panel.trip, W - pad, middle - Card::kCap * 13 / 2, 13, kCardMuted, true);
     if (panel.spinner) {  // 8 dots on a ring; the lit one goes round, the ones behind it fade
         constexpr float kPi = 3.14159265f, radius = 9, dot = 5.5f;
@@ -354,8 +400,6 @@ unsigned scoreColour(float score) {
     return mix(a.r, b.r) << 24 | mix(a.g, b.g) << 16 | mix(a.b, b.b) << 8 | 0xFFu;
 }
 
-unsigned faded(unsigned rgba, float opacity);
-
 float requestPanel(const RequestPanel& r, float top) {
     Card c;
     c.y0 += top * c.k;
@@ -373,14 +417,19 @@ float requestPanel(const RequestPanel& r, float top) {
     // The title and the seconds left (pink in the last five).
     c.text("Ryde Escort request", pad, head / 2 - Card::kCap * 15 / 2 + 2, 15, a(kCardText), false, true);
     const std::string secs = std::to_string(r.seconds) + " s";
-    c.text(secs, W - pad, head / 2 - Card::kCap * 15 / 2 + 2, 15, a(r.seconds <= 5 ? kBar : kCardCyan), true, true);
+    // Each of the last five seconds starts with a gentle pulse, of the figure and the bar.
+    const float beat = r.seconds > 5 || r.accepted || r.declined ? 0
+                       : r.tick < 0.12f ? smooth(r.tick / 0.12f) : 1 - smooth(std::clamp((r.tick - 0.12f) / 0.5f, 0.0f, 1.0f));
+    const float secsSize = 15 * (1 + 0.2f * beat);
+    c.text(secs, W - pad, head / 2 - Card::kCap * secsSize / 2 + 2, secsSize, a(r.seconds <= 5 ? kBar : kCardCyan), true, true);
     // The countdown: a bar shrinking to the left, cyan going pink as time runs out.
     const float bw = W - 2 * pad;
     rounded(c, pad, barTop, bw, 4, a(0xFFFFFF1A), a(0xFFFFFF1A), 2);
     const float left = std::clamp(r.left, 0.0f, 1.0f);
     if (left > 0.005f) {
         const unsigned colour = brandColour(0.5f + 0.5f * left);
-        rounded(c, pad, barTop, std::max(4.0f, bw * left), 4, a(colour), a(colour), 2);
+        const float thick = 4 + 2 * beat;
+        rounded(c, pad, barTop + 2 - thick / 2, std::max(4.0f, bw * left), thick, a(colour), a(colour), thick / 2);
     }
     // The route: pickup and drop-off, markers joined as on the driver panel.
     const float mark = 11, markLeft = pad, textLeft = pad + mark + 12;
@@ -412,13 +461,14 @@ float requestPanel(const RequestPanel& r, float top) {
     c.text(r.total, W - pad, totalTop + 2, 24, a(kCardText), true, true);
     // The keys to press: accept in a pink pill, decline in a grey one beside it. As it closes, one pill over the whole
     // width: a cyan "✓ Accepted" or a grey "Declined".
-    const auto button = [&](const std::string& label, float x, float w, unsigned from, unsigned to, unsigned ink) {
-        rounded(c, x, pillTop, w, pill, a(from), a(to), pill / 2);
-        const float room = w - 24, full = c.width(label, 15), size = full > room ? 15 * room / full : 15;  // long key names (Numpad0) shrink
+    const auto button = [&](const std::string& label, float x, float w, unsigned from, unsigned to, unsigned ink, float pop = 0) {
+        const float gw = 12 * pop, gh = 5 * pop;  // POP 0..1: a little larger all round
+        rounded(c, x - gw / 2, pillTop - gh / 2, w + gw, pill + gh, a(from), a(to), (pill + gh) / 2);
+        const float room = w - 24, full = c.width(label, 15), size = (full > room ? 15 * room / full : 15) * (1 + 0.16f * pop);  // long key names (Numpad0) shrink
         c.text(label, x + (w - c.width(label, size)) / 2, pillTop + pill / 2 - Card::kCap * size / 2, size, a(ink), false, true);
     };
     constexpr unsigned kGrey = 0xFFFFFF24, kGreyEnd = 0xFFFFFF1A;
-    if (r.accepted) button("\xE2\x9C\x93  Accepted", pad, bw, kCardCyan, 0x3FC4D6FF, 0x161D36FF);
+    if (r.accepted) button("\xE2\x9C\x93  Accepted", pad, bw, kCardCyan, 0x3FC4D6FF, 0x161D36FF, bump(through(r.closedMs, 0, 280)));
     else if (r.declined) button("Declined", pad, bw, kGrey, kGreyEnd, kCardText);
     else {
         const bool both = !r.key.empty() && !r.declineKey.empty();
@@ -447,14 +497,7 @@ float bonusPanel(const BonusPanel& b, float top) {
     const long long shown = count >= 1 ? b.dollars : static_cast<long long>(std::lround(static_cast<double>(b.dollars) * eased));
     const float land = std::clamp((t - 950) / 320, 0.0f, 1.0f);
     const float pop = 1 + 0.16f * std::sin(land * 3.1416f), size = 26 * pop;
-    unsigned ink = kCardCyan;
-    if (land > 0) {  // cyan to pink, channel by channel
-        ink = 0;
-        for (int sh = 0; sh < 32; sh += 8) {
-            const float a = static_cast<float>((kCardCyan >> sh) & 0xFF), z = static_cast<float>((kBar >> sh) & 0xFF);
-            ink |= static_cast<unsigned>(a + (z - a) * land) << sh;
-        }
-    }
+    const unsigned ink = mixed(kCardCyan, kBar, land);
     const std::string amount = "+" + hud::money(shown);
     const float amountMid = 30;
     c.text(amount, W - pad, amountMid - Card::kCap * size / 2, size, ink, true, true);
@@ -472,54 +515,93 @@ float ratingPanel(const RatingPanel& r, float top) {
     constexpr float W = 360, pad = 15, head = 36;
     constexpr float starsTop = head + 14, star = 22, starGap = 5, reviewTop = starsTop + star + 12, review = 15;
     constexpr float gridTop = reviewTop + 26, cell = 34, colGap = 16, tileTop = gridTop + 3 * cell + 4, tile = 50;
-    const float bodyHeight = tileTop + tile + pad - head;
-    glass(c, W, head + bodyHeight);
+    constexpr float H = tileTop + tile + pad;
+    // It eases open like the request panel, the words last. Then, one after another: the stars, the points with the
+    // bars, the tip.
+    constexpr float kOpen = 400, kHalf = 80, kLand = 160, kGrow = 460, kStagger = 40;
+    const float open = through(r.ms, 0, kOpen), shown = std::max(1.0f, H * smooth(open));
+    const float starsDone = kOpen + kHalf * static_cast<float>(2 * r.stars - 1) + kLand;
+    const float tipAt = starsDone + kGrow + 5 * kStagger, tipLands = tipAt + 500;
+    glass(c, W, shown);
+    const float alpha = std::clamp((open - 0.8f) / 0.2f, 0.0f, 1.0f);
+    if (alpha <= 0.01f) return shown;
+    const auto a = [&](unsigned rgba) { return faded(rgba, alpha); };
     // Title: "Ryde rating", and the trip's duration at the right (labelled, not to be taken for the clock).
-    c.text("Ryde rating", pad, head / 2 - Card::kCap * 15 / 2 + 2, 15, kCardText, false, true);
-    c.text(r.tripDuration, W - pad, head / 2 - Card::kCap * 12.5f / 2, 12.5f, kCardText, true);
+    c.text("Ryde rating", pad, head / 2 - Card::kCap * 15 / 2 + 2, 15, a(kCardText), false, true);
+    c.text(r.tripDuration, W - pad, head / 2 - Card::kCap * 12.5f / 2, 12.5f, a(kCardText), true);
     c.text("Trip duration", W - pad - c.width(r.tripDuration, 12.5f) - 6, head / 2 - Card::kCap * 12.5f / 2, 12.5f,
-           kCardMuted, true);
-    // Stars: lit in pink, the rest dimmed (a pink "*" if the icon can't be drawn).
+           a(kCardMuted), true);
+    // Stars: lit in pink, the rest dimmed (a pink "*" if the icon can't be drawn). Each lit one comes in by halves, the
+    // left (the half-star picture) growing into place, the right with a small pop; five of them glint once, in a wave.
     for (int i = 0; i < 5; i++) {
         const float x = pad + static_cast<float>(i) * (star + starGap);
-        const bool lit = i < r.stars;
-        if (!game::drawIcon(game::Icon::Star, (c.x0 + x * c.k) / c.s.w, (c.y0 + starsTop * c.k) / c.s.h, star * c.k / c.s.w,
-                            star * c.k / c.s.h, lit ? 1.0f : 0.25f))
-            c.text("*", x + 4, starsTop + 2, 22, lit ? kBar : kTrack, false, true);
+        const auto picture = [&](game::Icon icon, float scale, float opacity) {
+            if (opacity <= 0) return true;
+            const float size = star * scale, off = (star - size) / 2;
+            return game::drawIcon(icon, (c.x0 + (x + off) * c.k) / c.s.w, (c.y0 + (starsTop + off) * c.k) / c.s.h, size * c.k / c.s.w,
+                                  size * c.k / c.s.h, opacity * alpha);
+        };
+        const float at = kOpen + 2 * kHalf * static_cast<float>(i);
+        const float left = i < r.stars ? easeOut(through(r.ms, at, kLand)) : 0, right = i < r.stars ? through(r.ms, at + kHalf, kLand) : 0;
+        const float glint = r.stars == 5 ? through(r.ms, starsDone + 60 * static_cast<float>(i), 300) : 0;
+        const float scale = 1 + 0.2f * bump(right) + 0.12f * bump(glint);
+        bool drawn = picture(game::Icon::Star, 1, 0.25f * (1 - left));
+        if (right < 1) drawn = picture(game::Icon::StarHalf, right > 0 ? scale : 0.5f + 0.5f * left, left) && drawn;
+        drawn = picture(game::Icon::Star, scale, right) && drawn;
+        if (!drawn) c.text("*", x + 4, starsTop + 2, 22, a(right > 0 ? kBar : kTrack), false, true);
+        if (glint > 0 && glint < 1) {  // a glint at its upper right: a point of light with thin rays, there and gone
+            const float len = 15 * bump(glint), core = 3.4f * bump(glint), cx = x + star * 0.78f, cy = starsTop + star * 0.22f;
+            const unsigned light = faded(0xFFFFFFFF, bump(glint));
+            const unsigned ray = faded(light, 0.55f);
+            rounded(c, cx - len / 2, cy - 0.45f, len, 0.9f, ray, ray, 0.45f);
+            rounded(c, cx - 0.45f, cy - len / 2, 0.9f, len, ray, ray, 0.45f);
+            rounded(c, cx - core / 2, cy - core / 2, core, core, light, light, core / 2);
+        }
     }
     if (!r.from.empty())
-        c.text("from " + r.from, W - pad, starsTop + star / 2 - Card::kCap * 12.5f / 2, 12.5f, kCardMuted, true);
-    c.text("\"" + r.review + "\"", pad, reviewTop, review, kCardText, false);
-    c.text(std::to_string(r.score) + " points", pad + 5 * star + 4 * starGap + 12, starsTop + star / 2 - Card::kCap * 12.5f / 2, 12.5f,
-           kCardText, false);
+        c.text("from " + r.from, W - pad, starsTop + star / 2 - Card::kCap * 12.5f / 2, 12.5f, a(kCardMuted), true);
+    c.text("\"" + r.review + "\"", pad, reviewTop, review, a(kCardText), false);
+    if (const float t = through(r.ms, starsDone, kGrow + 5 * kStagger); t > 0)
+        c.text(counted(std::to_string(r.score), easeOut(t)) + " points", pad + 5 * star + 4 * starGap + 12,
+               starsTop + star / 2 - Card::kCap * 12.5f / 2, 12.5f, faded(kCardText, std::min(1.0f, t * 4)), false);
     // The parts, two by two: label and figure over a bar.
     for (int i = 0; i < 6; i++) {
         const RatingPanel::Part& p = r.parts[i];
         const float colW = (W - 2 * pad - colGap) / 2;
         const float x = pad + static_cast<float>(i % 2) * (colW + colGap), y = gridTop + static_cast<float>(i / 2) * cell;
         const unsigned colour = brandColour(p.score);
-        c.text(p.label, x, y, 12, kCardMuted, false);
-        c.text(p.figure, x + colW, y, 12, p.score >= 0.9f ? kCardText : colour, true);
+        c.text(p.label, x, y, 12, a(kCardMuted), false);
+        c.text(p.figure, x + colW, y, 12, a(p.score >= 0.9f ? kCardText : colour), true);
         const float barTop = y + 14;
-        rounded(c, x, barTop, colW, 4, 0xFFFFFF1A, 0xFFFFFF1A, 2);
-        if (p.score > 0.01f) rounded(c, x, barTop, colW * std::clamp(p.score, 0.0f, 1.0f), 4, colour, colour, 2);
+        rounded(c, x, barTop, colW, 4, a(0xFFFFFF1A), a(0xFFFFFF1A), 2);
+        const float full = std::clamp(p.score, 0.0f, 1.0f) * easeOut(through(r.ms, starsDone + kStagger * static_cast<float>(i), kGrow));
+        if (full > 0.01f) rounded(c, x, barTop, colW * full, 4, colour, colour, std::min(2.0f, colW * full / 2));
     }
     // The tip, the whole width, in three sections: the amount, its share of the fare, how it was paid.
     const float tileW = W - 2 * pad, third = tileW / 3, labelTop = tileTop + 9, valueTop = tileTop + 25;
-    rounded(c, pad, tileTop, tileW, tile, 0xFFFFFF12, 0xFFFFFF12, 12);
-    c.text("Tip", pad + 10, labelTop, 11.5f, kCardMuted, false);
-    c.text(r.tip, pad + 10, valueTop, 19, r.tipped ? kCardText : kCardMuted, false, true);
+    rounded(c, pad, tileTop, tileW, tile, a(0xFFFFFF12), a(0xFFFFFF12), 12);
+    c.text("Tip", pad + 10, labelTop, 11.5f, a(kCardMuted), false);
+    const float count = through(r.ms, tipAt, tipLands - tipAt), land = through(r.ms, tipLands, 320);
+    if (!r.tipped) {
+        c.text(r.tip, pad + 10, valueTop, 19, a(kCardMuted), false, true);
+    } else if (count > 0) {  // counts up, then lands with a pop, cyan turning white
+        const float size = 19 * (1 + 0.18f * bump(land));
+        c.text(counted(r.tip, easeOut(count)), pad + 10, valueTop + Card::kCap * (19 - size) / 2, size,
+               faded(mixed(kCardCyan, kCardText, land), std::min(1.0f, count * 4)), false, true);
+    }
     if (r.tipped) {
         for (int i = 1; i < 3; i++)  // hairlines between the sections
-            c.box(pad + third * static_cast<float>(i), tileTop + 9, 1, tile - 18, kRule);
-        c.text("Share of fare", pad + third + 10, labelTop, 11.5f, kCardMuted, false);
-        c.text(r.tipShare, pad + third + 10, valueTop, 16, kCardText, false, true);
-        c.text("Paid by", pad + 2 * third + 10, labelTop, 11.5f, kCardMuted, false);
-        c.text(r.tipPaidBy, pad + 2 * third + 10, valueTop, 16, kCardText, false, true);
+            c.box(pad + third * static_cast<float>(i), tileTop + 9, 1, tile - 18, a(kRule));
+        c.text("Share of fare", pad + third + 10, labelTop, 11.5f, a(kCardMuted), false);
+        c.text("Paid by", pad + 2 * third + 10, labelTop, 11.5f, a(kCardMuted), false);
+        if (land > 0) {
+            c.text(r.tipShare, pad + third + 10, valueTop, 16, faded(kCardText, land), false, true);
+            c.text(r.tipPaidBy, pad + 2 * third + 10, valueTop, 16, faded(kCardText, land), false, true);
+        }
     } else {
-        c.text(r.tipNote, W - pad - 10, tileTop + tile / 2 - Card::kCap * 12.5f / 2, 12.5f, kCardMuted, true);
+        c.text(r.tipNote, W - pad - 10, tileTop + tile / 2 - Card::kCap * 12.5f / 2, 12.5f, a(kCardMuted), true);
     }
-    return head + bodyHeight;
+    return shown;
 }
 
 // Star I (0..4) of a rating out of 5, to the nearest half: 2 full, 1 half, 0 empty (4.3 -> 4.5, 4.8 -> 5).
@@ -550,6 +632,12 @@ void rounded(const Card& c, float x, float y, float w, float h, unsigned from, u
     }
 }
 
+// The rating as it slides from the shift's start to its end, once the figures have counted up.
+constexpr float kCountMs = 800, kSlideFrom = 950, kSlideMs = 700;
+float slidRating(const AppCard::Summary& s) {
+    return s.ratingBefore + (s.ratingAfter - s.ratingBefore) * smooth(through(s.ms, kSlideFrom, kSlideMs));
+}
+
 // The shift's summary on the phone, from Y (under the rating) to the bottom: "SHIFT SUMMARY" and the time online, the
 // shift's earnings large, four tiles (fares, tips, rydes, distance), how the rating moved this shift (a pink banner
 // with confetti when it went up, a quiet one when it held or fell; the five-star rydes), and how to go on.
@@ -559,7 +647,9 @@ void shiftSummary(const Card& c, const AppCard::Summary& s, float y) {
     c.text("SHIFT SUMMARY", pad, y, 20, kBar, false, true);
     c.text(s.online + " online", W - pad, y, 20, kCardMuted, true);
     y += 40;
-    c.text(s.earned, (W - c.width(s.earned, 64)) / 2, y, 64, kCardText, false, true);
+    const float count = easeOut(through(s.ms, 0, kCountMs));
+    const std::string earned = counted(s.earned, count);
+    c.text(earned, (W - c.width(earned, 64)) / 2, y, 64, kCardText, false, true);
     y += 64 * Card::kCap + 14;
     const std::string earnedLabel = "earned this shift";
     c.text(earnedLabel, (W - c.width(earnedLabel, 21)) / 2, y, 21, kCardMuted, false);
@@ -569,9 +659,9 @@ void shiftSummary(const Card& c, const AppCard::Summary& s, float y) {
     for (std::size_t i = 0; i < s.tiles.size() && i < 4; i++) {
         const float tx = pad + static_cast<float>(i % 2) * (tw + gap), ty = y + static_cast<float>(i / 2) * (th + gap);
         rounded(c, tx, ty, tw, th, 0xFFFFFF0F, 0xFFFFFF0A, 18);
-        const std::string& value = s.tiles[i].second;
+        const std::string value = counted(s.tiles[i].second, count);
         float size = 30;
-        while (size > 18 && c.width(value, size) > tw - 24) size -= 1;
+        while (size > 18 && c.width(s.tiles[i].second, size) > tw - 24) size -= 1;  // (the whole figure's size all along)
         c.text(value, tx + (tw - c.width(value, size)) / 2, ty + 20 + (30 - size) * Card::kCap / 2, size, kCardText, false, true);
         c.text(s.tiles[i].first, tx + (tw - c.width(s.tiles[i].first, 18)) / 2, ty + 58, 18, kCardMuted, false);
     }
@@ -580,7 +670,7 @@ void shiftSummary(const Card& c, const AppCard::Summary& s, float y) {
     const float bh = 98;
     char from[8], to[8], delta[16];
     std::snprintf(from, sizeof from, "%.2f", s.ratingBefore);
-    std::snprintf(to, sizeof to, "%.2f", s.ratingAfter);
+    std::snprintf(to, sizeof to, "%.2f", slidRating(s));
     const float d = std::round((s.ratingAfter - s.ratingBefore) * 100) / 100;
     std::snprintf(delta, sizeof delta, "%+.2f", d);
     const bool rated = s.ratedThisShift > 0, up = rated && d > 0, down = rated && d < 0;
@@ -603,11 +693,11 @@ void shiftSummary(const Card& c, const AppCard::Summary& s, float y) {
     std::string line = rated ? std::string(from) + "  to  " + to : std::string("Still ") + to;
     if (s.fiveStars > 0) line += "   \xC2\xB7   " + std::to_string(s.fiveStars) + " five-star ryde" + (s.fiveStars == 1 ? "" : "s");
     c.text(line, pad + 22, y + 60, 20, sub, false);
-    if (rated && d != 0) {  // the change in a chip at the right
+    if (const float in = through(s.ms, kSlideFrom + kSlideMs, 200); rated && d != 0 && in > 0) {  // the change in a chip at the right, once it has slid
         const float cw = c.width(delta, 24) + 28, ch = 40, cx = W - pad - 18 - cw, cy = y + 16;
-        const unsigned chip = up ? 0xFFFFFF33 : 0xFF5A5A30;
+        const unsigned chip = faded(up ? 0xFFFFFF33 : 0xFF5A5A30, in);
         rounded(c, cx, cy, cw, ch, chip, chip, ch / 2);
-        c.text(delta, cx + 14, cy + ch / 2 - Card::kCap * 24 / 2, 24, up ? kCardText : kCardWarning, false, true);
+        c.text(delta, cx + 14, cy + ch / 2 - Card::kCap * 24 / 2, 24, faded(up ? kCardText : kCardWarning, in), false, true);
     }
     // Its time: a thin bar that runs down, then the app is back.
     y += bh + 30;
@@ -1102,15 +1192,16 @@ void homeTab(const Card& c, const AppCard& app) {
     c.text(c.fit(name, 30, W - pad - tx), tx, 132, 30, kCardText, false, true);
     {  // the stars and the rating, then the rank under them
         const float star = 19, gap = 2;
+        const float rating = app.summary.shown ? slidRating(app.summary) : app.rating;
         float x = tx;
         for (int s = 0; s < 5; s++) {
-            const int kind = starOf(app.rating, s);
+            const int kind = starOf(rating, s);
             if (!drawStar(kind, x / W, (174 - star / 2 + 2) / kPhoneH, star / W, star / kPhoneH))
                 c.text("*", x + 4, 167, 19, kind ? kBar : kCardMuted, false, true);
             x += star + gap;
         }
         char number[8];
-        std::snprintf(number, sizeof number, "%.2f", app.rating);
+        std::snprintf(number, sizeof number, "%.2f", rating);
         c.text(number, x + 6, 167, 19, kCardText, false, true);
         if (!app.rank.empty()) {
             const float room = W - pad - tx - (app.rankDelta ? 48 : 0);
@@ -1667,21 +1758,24 @@ void earningsPage(const Card& c, const AppCard& app) {
             const AppCard::Earnings::Bar& b = e.bars[i];
             const bool today = i + 1 == e.bars.size();
             const float mid = pad + 10 + cell * (static_cast<float>(i) + 0.5f), bw = 34;
-            const float bh = b.height > 0 ? std::max(6.0f, plot * b.height) : 3;
+            const float grown = easeOut(through(e.ms, 60 + 45 * static_cast<float>(i), 420));
+            const float bh = b.height > 0 ? std::max(6.0f, plot * b.height * grown) : 3;
             const unsigned colour = b.height <= 0 ? 0xFFFFFF1F : today ? kBar : 0xC06CF0B0;
             rounded(c, mid - bw / 2, y + base - bh, bw, bh, colour, colour, std::min(8.0f, bh / 2));
             if (!b.amount.empty())
-                c.text(b.amount, mid - c.width(b.amount, 14) / 2, y + base - bh - 18, 14, today ? kCardText : kCardMuted, false, today);
+                c.text(b.amount, mid - c.width(b.amount, 14) / 2, y + base - bh - 18, 14, faded(today ? kCardText : kCardMuted, grown), false, today);
             c.text(b.day, mid - c.width(b.day, 15) / 2, y + base + 16, 15, today ? kBar : 0x8C93ADFF, false, today);
         }
         y += ch + 24;
     }
+    float from = 60;  // each row's bar a little after the one above
     for (const AppCard::Earnings::Row& r : e.rows) {
         c.text(r.label, pad, y, 19, kCardMuted, false);
         c.text(r.amount, W - pad - c.width(r.amount, 20), y, 20, kCardText, false, true);
         if (r.share >= 0) {
             rounded(c, pad, y + 23, inner, 4, 0xFFFFFF14, 0xFFFFFF14, 2);
-            if (r.share > 0.004f) rounded(c, pad, y + 23, std::max(4.0f, inner * std::min(1.0f, r.share)), 4, kCardCyan, kCardCyan, 2);
+            if (r.share > 0.004f) rounded(c, pad, y + 23, std::max(4.0f, inner * std::min(1.0f, r.share) * easeOut(through(e.ms, from, 420))), 4, kCardCyan, kCardCyan, 2);
+            from += 45;
         }
         y += r.share >= 0 ? 44.0f : 40.0f;
     }

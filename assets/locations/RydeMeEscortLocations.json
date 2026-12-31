@@ -10704,10 +10704,10 @@
       },
       "pedSpawns": [
         {
-          "x": 1838.972,
-          "y": 562.269,
-          "z": 3.379,
-          "heading": 4.5015
+          "x": 1840.49,
+          "y": 562.425,
+          "z": 3.377,
+          "heading": 4.5751
         }
       ]
     },
@@ -21862,10 +21862,10 @@
       },
       "pedSpawns": [
         {
-          "x": -929.063,
-          "y": 881.36,
-          "z": 4.569,
-          "heading": 0.8665
+          "x": -931.807,
+          "y": 881.846,
+          "z": 4.614,
+          "heading": 1.2197
         }
       ]
     },
@@ -26494,12 +26494,6 @@
           "y": 1271.497,
           "z": 3.036,
           "heading": 4.7245
-        },
-        {
-          "x": 1417.321,
-          "y": 1274.164,
-          "z": 3.035,
-          "heading": 0.6829
         }
       ]
     },
@@ -44422,7 +44416,7 @@
       ]
     },
     {
-      "name": "Hosue",
+      "name": "House",
       "types": [
         "house"
       ],
@@ -58296,27 +58290,6 @@
       ]
     },
     {
-      "name": "The Outen Inn",
-      "types": [
-        "hotel"
-      ],
-      "wealth": 0,
-      "stop": {
-        "x": -2349.635,
-        "y": 31.893,
-        "z": 3.363,
-        "heading": 1.1839
-      },
-      "pedSpawns": [
-        {
-          "x": -2337.256,
-          "y": 31.225,
-          "z": 3.395,
-          "heading": 1.4461
-        }
-      ]
-    },
-    {
       "name": "Soleado Inn & Suites",
       "types": [
         "hotel"
@@ -59424,17 +59397,17 @@
       ],
       "wealth": 0,
       "stop": {
-        "x": -1554.262,
-        "y": -1585.967,
-        "z": 3.215,
-        "heading": 1.8607
+        "x": -1543.974,
+        "y": -1611.626,
+        "z": 3.1,
+        "heading": 0.2928
       },
       "pedSpawns": [
         {
-          "x": -1565.779,
-          "y": -1580.797,
-          "z": 3.024,
-          "heading": 4.2622
+          "x": -1553.012,
+          "y": -1595.56,
+          "z": 3.112,
+          "heading": 5.2622
         }
       ]
     },
@@ -61636,6 +61609,1561 @@
           "y": 3892.622,
           "z": 6.022,
           "heading": 1.7195
+        }
+      ]
+    },
+    {
+      "name": "McClane Ventilation Specialists",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2305.01,
+        "y": -3427.007,
+        "z": 8.891,
+        "heading": 3.1079
+      },
+      "pedSpawns": [
+        {
+          "x": -2314.361,
+          "y": -3430.976,
+          "z": 8.982,
+          "heading": 4.7743
+        }
+      ]
+    },
+    {
+      "name": "Big Shots Wholesale Weapons and Ammo",
+      "types": [
+        "guns"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2306.468,
+        "y": -3402.075,
+        "z": 9.084,
+        "heading": 6.2774
+      },
+      "pedSpawns": [
+        {
+          "x": -2325.006,
+          "y": -3401.206,
+          "z": 9.354,
+          "heading": 2.519
+        },
+        {
+          "x": -2320.481,
+          "y": -3394.818,
+          "z": 9.354,
+          "heading": 4.7999
+        }
+      ]
+    },
+    {
+      "name": "García Logistics",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2293.782,
+        "y": -3359.444,
+        "z": 9.0,
+        "heading": 1.7701
+      },
+      "pedSpawns": [
+        {
+          "x": -2299.767,
+          "y": -3359.726,
+          "z": 8.946,
+          "heading": 4.668
+        }
+      ]
+    },
+    {
+      "name": "Nova Auto",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2500.012,
+        "y": -3323.869,
+        "z": 10.047,
+        "heading": 3.0345
+      },
+      "pedSpawns": [
+        {
+          "x": -2495.473,
+          "y": -3329.825,
+          "z": 10.083,
+          "heading": 0.2889
+        }
+      ]
+    },
+    {
+      "name": "Rattlers Tavern",
+      "types": [
+        "bar"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2567.422,
+        "y": -3320.408,
+        "z": 9.644,
+        "heading": 3.8215
+      },
+      "pedSpawns": [
+        {
+          "x": -2560.498,
+          "y": -3321.834,
+          "z": 9.768,
+          "heading": 1.0713
+        }
+      ]
+    },
+    {
+      "name": "Libreria Emilia",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2566.543,
+        "y": -3331.23,
+        "z": 9.371,
+        "heading": 3.1386
+      },
+      "pedSpawns": [
+        {
+          "x": -2561.436,
+          "y": -3331.126,
+          "z": 9.514,
+          "heading": 1.2354
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Homewares",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2566.575,
+        "y": -3337.409,
+        "z": 9.282,
+        "heading": 1.3118
+      },
+      "pedSpawns": [
+        {
+          "x": -2561.298,
+          "y": -3337.423,
+          "z": 9.501,
+          "heading": 1.5036
+        }
+      ]
+    },
+    {
+      "name": "Maximo Grill",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2571.476,
+        "y": -3366.953,
+        "z": 9.302,
+        "heading": 1.2808
+      },
+      "pedSpawns": [
+        {
+          "x": -2553.556,
+          "y": -3369.451,
+          "z": 9.424,
+          "heading": 0.3776
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Medical Center",
+      "types": [
+        "clinic"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2571.282,
+        "y": -3378.026,
+        "z": 9.379,
+        "heading": 1.4573
+      },
+      "pedSpawns": [
+        {
+          "x": -2562.792,
+          "y": -3378.37,
+          "z": 9.503,
+          "heading": 1.0899
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Community Pharmacy",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2574.529,
+        "y": -3394.949,
+        "z": 9.57,
+        "heading": 2.0936
+      },
+      "pedSpawns": [
+        {
+          "x": -2567.549,
+          "y": -3396.237,
+          "z": 9.7,
+          "heading": 1.3351
+        }
+      ]
+    },
+    {
+      "name": "Sara's Unisex Salon",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2574.518,
+        "y": -3401.711,
+        "z": 9.584,
+        "heading": 3.8087
+      },
+      "pedSpawns": [
+        {
+          "x": -2560.597,
+          "y": -3402.443,
+          "z": 9.717,
+          "heading": 4.8025
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Town Hall",
+      "types": [
+        "government",
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2576.459,
+        "y": -3419.194,
+        "z": 9.579,
+        "heading": 5.8052
+      },
+      "pedSpawns": [
+        {
+          "x": -2568.222,
+          "y": -3418.25,
+          "z": 9.688,
+          "heading": 1.3843
+        },
+        {
+          "x": -2569.031,
+          "y": -3431.19,
+          "z": 9.64,
+          "heading": 1.572
+        }
+      ]
+    },
+    {
+      "name": "Golden Cactus Mexican Cantina",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2577.73,
+        "y": -3435.79,
+        "z": 9.439,
+        "heading": 5.1086
+      },
+      "pedSpawns": [
+        {
+          "x": -2568.481,
+          "y": -3434.935,
+          "z": 9.791,
+          "heading": 1.2133
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Market",
+      "types": [
+        "convenience",
+        "grocery"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2562.448,
+        "y": -3458.297,
+        "z": 9.467,
+        "heading": 4.6763
+      },
+      "pedSpawns": [
+        {
+          "x": -2562.531,
+          "y": -3449.659,
+          "z": 9.547,
+          "heading": 3.2184
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Ink",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2556.044,
+        "y": -3457.108,
+        "z": 9.464,
+        "heading": 3.2021
+      },
+      "pedSpawns": [
+        {
+          "x": -2555.53,
+          "y": -3441.845,
+          "z": 9.554,
+          "heading": 0.6472
+        }
+      ]
+    },
+    {
+      "name": "Esperanza Insurance",
+      "types": [
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2550.829,
+        "y": -3458.096,
+        "z": 9.441,
+        "heading": 4.0768
+      },
+      "pedSpawns": [
+        {
+          "x": -2549.62,
+          "y": -3449.68,
+          "z": 9.549,
+          "heading": 2.6434
+        }
+      ]
+    },
+    {
+      "name": "Valentin's Cuban Cuisine",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2544.048,
+        "y": -3458.019,
+        "z": 9.449,
+        "heading": 3.2945
+      },
+      "pedSpawns": [
+        {
+          "x": -2544.343,
+          "y": -3442.209,
+          "z": 9.554,
+          "heading": 4.0687
+        }
+      ]
+    },
+    {
+      "name": "Hector's Bait & Tackle",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2538.636,
+        "y": -3460.018,
+        "z": 9.398,
+        "heading": 4.7452
+      },
+      "pedSpawns": [
+        {
+          "x": -2538.069,
+          "y": -3450.826,
+          "z": 9.541,
+          "heading": 3.1096
+        }
+      ]
+    },
+    {
+      "name": "Gonzales & Antonio Bail Bonds",
+      "types": [
+        "office",
+        "bank"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2533.15,
+        "y": -3519.842,
+        "z": 8.93,
+        "heading": 0.6832
+      },
+      "pedSpawns": [
+        {
+          "x": -2532.73,
+          "y": -3522.824,
+          "z": 9.106,
+          "heading": 6.2575
+        }
+      ]
+    },
+    {
+      "name": "Te Invito",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2574.033,
+        "y": -3516.104,
+        "z": 9.169,
+        "heading": 4.7344
+      },
+      "pedSpawns": [
+        {
+          "x": -2574.966,
+          "y": -3521.356,
+          "z": 9.302,
+          "heading": 2.1834
+        }
+      ]
+    },
+    {
+      "name": "Bancarrotas Tax Office",
+      "types": [
+        "office"
+      ],
+      "wealth": 1,
+      "stop": {
+        "x": -2582.232,
+        "y": -3540.963,
+        "z": 9.07,
+        "heading": 0.6605
+      },
+      "pedSpawns": [
+        {
+          "x": -2576.721,
+          "y": -3542.501,
+          "z": 9.223,
+          "heading": 1.6385
+        }
+      ]
+    },
+    {
+      "name": "Kurt's Barbershop",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2582.726,
+        "y": -3551.704,
+        "z": 9.109,
+        "heading": 2.9437
+      },
+      "pedSpawns": [
+        {
+          "x": -2570.49,
+          "y": -3550.166,
+          "z": 9.284,
+          "heading": 5.8551
+        }
+      ]
+    },
+    {
+      "name": "Hamleet Pawn Shop",
+      "types": [
+        "pawn"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2560.437,
+        "y": -3622.045,
+        "z": 9.093,
+        "heading": 4.9287
+      },
+      "pedSpawns": [
+        {
+          "x": -2546.137,
+          "y": -3623.127,
+          "z": 9.316,
+          "heading": 1.4771
+        }
+      ]
+    },
+    {
+      "name": "Dollar Laundry",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2562.461,
+        "y": -3634.198,
+        "z": 9.093,
+        "heading": 2.4917
+      },
+      "pedSpawns": [
+        {
+          "x": -2552.246,
+          "y": -3636.189,
+          "z": 9.276,
+          "heading": 1.4347
+        }
+      ]
+    },
+    {
+      "name": "Quick Buck Payday Loans",
+      "types": [
+        "office",
+        "bank"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2561.442,
+        "y": -3639.914,
+        "z": 9.093,
+        "heading": 0.8867
+      },
+      "pedSpawns": [
+        {
+          "x": -2548.867,
+          "y": -3641.186,
+          "z": 9.339,
+          "heading": 4.372
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Industrial Storage",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2522.844,
+        "y": -3595.961,
+        "z": 7.967,
+        "heading": 0.3081
+      },
+      "pedSpawns": [
+        {
+          "x": -2506.359,
+          "y": -3611.521,
+          "z": 7.875,
+          "heading": 0.0461
+        }
+      ]
+    },
+    {
+      "name": "J & K Boat Service",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2526.687,
+        "y": -3696.0,
+        "z": 8.879,
+        "heading": 4.265
+      },
+      "pedSpawns": [
+        {
+          "x": -2508.066,
+          "y": -3715.234,
+          "z": 8.953,
+          "heading": 6.2638
+        }
+      ]
+    },
+    {
+      "name": "Skeeter's Bar & Seafood",
+      "types": [
+        "bar",
+        "cafe",
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2612.49,
+        "y": -3874.754,
+        "z": 3.106,
+        "heading": 4.7178
+      },
+      "pedSpawns": [
+        {
+          "x": -2587.666,
+          "y": -3873.471,
+          "z": 2.637,
+          "heading": 4.6716
+        },
+        {
+          "x": -2584.076,
+          "y": -3883.395,
+          "z": 2.637,
+          "heading": 3.853
+        }
+      ]
+    },
+    {
+      "name": "Palmer Gator & Swamp Meat Processing",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2524.795,
+        "y": -3880.241,
+        "z": 2.487,
+        "heading": 5.8052
+      },
+      "pedSpawns": [
+        {
+          "x": -2524.771,
+          "y": -3889.574,
+          "z": 2.487,
+          "heading": 0.1704
+        }
+      ]
+    },
+    {
+      "name": "House",
+      "types": [
+        "house"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2633.07,
+        "y": -3636.164,
+        "z": 8.851,
+        "heading": 2.7246
+      },
+      "pedSpawns": [
+        {
+          "x": -2637.207,
+          "y": -3656.668,
+          "z": 8.539,
+          "heading": 4.831
+        }
+      ]
+    },
+    {
+      "name": "House",
+      "types": [
+        "house"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2685.393,
+        "y": -3630.841,
+        "z": 8.502,
+        "heading": 1.8411
+      },
+      "pedSpawns": [
+        {
+          "x": -2685.597,
+          "y": -3644.965,
+          "z": 8.533,
+          "heading": 2.0959
+        },
+        {
+          "x": -2686.535,
+          "y": -3651.839,
+          "z": 8.432,
+          "heading": 1.3643
+        }
+      ]
+    },
+    {
+      "name": "House",
+      "types": [
+        "house"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2697.879,
+        "y": -3628.725,
+        "z": 8.406,
+        "heading": 0.0085
+      },
+      "pedSpawns": [
+        {
+          "x": -2699.082,
+          "y": -3641.162,
+          "z": 8.397,
+          "heading": 5.7254
+        }
+      ]
+    },
+    {
+      "name": "Schlott Construction",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2718.506,
+        "y": -3627.515,
+        "z": 8.527,
+        "heading": 1.895
+      },
+      "pedSpawns": [
+        {
+          "x": -2721.098,
+          "y": -3640.192,
+          "z": 8.535,
+          "heading": 0.3803
+        },
+        {
+          "x": -2735.55,
+          "y": -3638.588,
+          "z": 8.522,
+          "heading": 5.9145
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Thrift",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2599.113,
+        "y": -3593.508,
+        "z": 9.188,
+        "heading": 0.5643
+      },
+      "pedSpawns": [
+        {
+          "x": -2609.882,
+          "y": -3593.376,
+          "z": 9.28,
+          "heading": 1.716
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Scrap",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2771.394,
+        "y": -3568.108,
+        "z": 6.796,
+        "heading": 2.7747
+      },
+      "pedSpawns": [
+        {
+          "x": -2771.874,
+          "y": -3573.752,
+          "z": 6.924,
+          "heading": 5.7929
+        }
+      ]
+    },
+    {
+      "name": "House",
+      "types": [
+        "house"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2708.758,
+        "y": -3568.668,
+        "z": 7.402,
+        "heading": 6.1073
+      },
+      "pedSpawns": [
+        {
+          "x": -2707.134,
+          "y": -3559.76,
+          "z": 7.595,
+          "heading": 3.0133
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Police Department",
+      "types": [
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2645.173,
+        "y": -3570.875,
+        "z": 8.733,
+        "heading": 2.3157
+      },
+      "pedSpawns": [
+        {
+          "x": -2662.116,
+          "y": -3541.135,
+          "z": 10.449,
+          "heading": 3.1628
+        },
+        {
+          "x": -2654.538,
+          "y": -3532.136,
+          "z": 10.447,
+          "heading": 5.3643
+        }
+      ]
+    },
+    {
+      "name": "Pitcher Lounge Sports Rock Cafe",
+      "types": [
+        "restaurant",
+        "bar"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2595.111,
+        "y": -3573.684,
+        "z": 9.204,
+        "heading": 5.7479
+      },
+      "pedSpawns": [
+        {
+          "x": -2603.282,
+          "y": -3568.639,
+          "z": 9.516,
+          "heading": 4.4304
+        }
+      ]
+    },
+    {
+      "name": "Hamlet Police Department",
+      "types": [
+        "office",
+        "government"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2610.265,
+        "y": -3514.916,
+        "z": 8.964,
+        "heading": 0.6228
+      },
+      "pedSpawns": [
+        {
+          "x": -2626.938,
+          "y": -3529.399,
+          "z": 10.434,
+          "heading": 1.6399
+        }
+      ]
+    },
+    {
+      "name": "Reno Auto Choice",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2729.845,
+        "y": -3512.642,
+        "z": 6.089,
+        "heading": 3.6611
+      },
+      "pedSpawns": [
+        {
+          "x": -2714.669,
+          "y": -3519.346,
+          "z": 6.733,
+          "heading": 1.2718
+        }
+      ]
+    },
+    {
+      "name": "Vice-Dale Department of Human Services",
+      "types": [
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2701.218,
+        "y": -3492.096,
+        "z": 7.031,
+        "heading": 1.3299
+      },
+      "pedSpawns": [
+        {
+          "x": -2700.998,
+          "y": -3485.111,
+          "z": 7.215,
+          "heading": 2.6534
+        }
+      ]
+    },
+    {
+      "name": "Harper Industries",
+      "types": [
+        "industry",
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2655.345,
+        "y": -3499.952,
+        "z": 8.73,
+        "heading": 5.2436
+      },
+      "pedSpawns": [
+        {
+          "x": -2655.242,
+          "y": -3495.033,
+          "z": 8.83,
+          "heading": 2.8688
+        }
+      ]
+    },
+    {
+      "name": "Marianne's Bakery",
+      "types": [
+        "cafe"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2647.032,
+        "y": -3501.295,
+        "z": 8.891,
+        "heading": 5.0479
+      },
+      "pedSpawns": [
+        {
+          "x": -2646.275,
+          "y": -3495.373,
+          "z": 8.97,
+          "heading": 3.6633
+        },
+        {
+          "x": -2642.842,
+          "y": -3487.045,
+          "z": 8.997,
+          "heading": 4.5995
+        }
+      ]
+    },
+    {
+      "name": "Boom Lounge & Nightclub",
+      "types": [
+        "bar",
+        "club"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2591.714,
+        "y": -3490.777,
+        "z": 9.076,
+        "heading": 0.2113
+      },
+      "pedSpawns": [
+        {
+          "x": -2600.304,
+          "y": -3492.623,
+          "z": 9.19,
+          "heading": 4.1735
+        },
+        {
+          "x": -2598.937,
+          "y": -3481.941,
+          "z": 9.176,
+          "heading": 4.594
+        }
+      ]
+    },
+    {
+      "name": "Sequoia Theater",
+      "types": [
+        "theater",
+        "venue"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2589.806,
+        "y": -3461.882,
+        "z": 9.153,
+        "heading": 5.78
+      },
+      "pedSpawns": [
+        {
+          "x": -2596.189,
+          "y": -3460.098,
+          "z": 9.244,
+          "heading": 4.4619
+        },
+        {
+          "x": -2596.615,
+          "y": -3466.208,
+          "z": 9.226,
+          "heading": 4.6031
+        },
+        {
+          "x": -2595.622,
+          "y": -3452.646,
+          "z": 9.292,
+          "heading": 4.34
+        }
+      ]
+    },
+    {
+      "name": "WSK Real Estate Group",
+      "types": [
+        "office"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2581.986,
+        "y": -3343.566,
+        "z": 9.269,
+        "heading": 4.387
+      },
+      "pedSpawns": [
+        {
+          "x": -2589.065,
+          "y": -3343.533,
+          "z": 9.386,
+          "heading": 4.2523
+        }
+      ]
+    },
+    {
+      "name": "Rodrigo's Hardware & Supplies",
+      "types": [
+        "retail"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2581.582,
+        "y": -3333.249,
+        "z": 9.347,
+        "heading": 6.2076
+      },
+      "pedSpawns": [
+        {
+          "x": -2588.699,
+          "y": -3333.378,
+          "z": 9.43,
+          "heading": 4.7513
+        }
+      ]
+    },
+    {
+      "name": "G. Whitehurst's Antiques & Valuables",
+      "types": [
+        "retail"
+      ],
+      "wealth": 1,
+      "stop": {
+        "x": -2579.853,
+        "y": -3321.395,
+        "z": 9.236,
+        "heading": 0.6108
+      },
+      "pedSpawns": [
+        {
+          "x": -2587.616,
+          "y": -3318.15,
+          "z": 9.432,
+          "heading": 4.4661
+        },
+        {
+          "x": -2587.633,
+          "y": -3326.396,
+          "z": 9.424,
+          "heading": 4.3563
+        }
+      ]
+    },
+    {
+      "name": "Apartment Building",
+      "types": [
+        "apartment"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2660.912,
+        "y": -3304.458,
+        "z": 7.108,
+        "heading": 2.5776
+      },
+      "pedSpawns": [
+        {
+          "x": -2659.531,
+          "y": -3320.693,
+          "z": 7.446,
+          "heading": 0.7557
+        },
+        {
+          "x": -2662.142,
+          "y": -3322.64,
+          "z": 7.371,
+          "heading": 5.7488
+        },
+        {
+          "x": -2663.68,
+          "y": -3319.781,
+          "z": 7.446,
+          "heading": 4.8359
+        }
+      ]
+    },
+    {
+      "name": "Righto Cash & Carry",
+      "types": [
+        "grocery",
+        "convenience"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2758.818,
+        "y": -3338.479,
+        "z": 4.459,
+        "heading": 3.3535
+      },
+      "pedSpawns": [
+        {
+          "x": -2758.617,
+          "y": -3356.617,
+          "z": 4.528,
+          "heading": 3.4724
+        }
+      ]
+    },
+    {
+      "name": "La Vaca Loca",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2652.347,
+        "y": -3403.823,
+        "z": 8.784,
+        "heading": 2.9763
+      },
+      "pedSpawns": [
+        {
+          "x": -2651.741,
+          "y": -3409.837,
+          "z": 8.874,
+          "heading": 6.1608
+        }
+      ]
+    },
+    {
+      "name": "Bantam Boxing Gym",
+      "types": [
+        "gym"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2699.816,
+        "y": -3402.693,
+        "z": 6.291,
+        "heading": 2.7136
+      },
+      "pedSpawns": [
+        {
+          "x": -2702.907,
+          "y": -3410.163,
+          "z": 6.417,
+          "heading": 5.6906
+        }
+      ]
+    },
+    {
+      "name": "US National Mail Service",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -3391.813,
+        "y": 30.561,
+        "z": 4.526,
+        "heading": 3.717
+      },
+      "pedSpawns": [
+        {
+          "x": -3392.543,
+          "y": 24.936,
+          "z": 4.924,
+          "heading": 5.3704
+        }
+      ]
+    },
+    {
+      "name": "Plane & Simple Catering",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -3314.634,
+        "y": 7.785,
+        "z": 4.892,
+        "heading": 4.9586
+      },
+      "pedSpawns": [
+        {
+          "x": -3317.609,
+          "y": 24.538,
+          "z": 4.94,
+          "heading": 3.3505
+        }
+      ]
+    },
+    {
+      "name": "Plane & Simple Catering",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -3264.513,
+        "y": 35.065,
+        "z": 4.888,
+        "heading": 2.1035
+      },
+      "pedSpawns": [
+        {
+          "x": -3274.86,
+          "y": 45.374,
+          "z": 4.898,
+          "heading": 4.4972
+        }
+      ]
+    },
+    {
+      "name": "Novak-Burgess Aeronautical College",
+      "types": [
+        "college",
+        "school"
+      ],
+      "wealth": 1,
+      "stop": {
+        "x": -3255.6,
+        "y": 150.804,
+        "z": 4.91,
+        "heading": 3.0828
+      },
+      "pedSpawns": [
+        {
+          "x": -3252.33,
+          "y": 130.51,
+          "z": 5.29,
+          "heading": 0.2447
+        }
+      ]
+    },
+    {
+      "name": "FlyUS Hangar",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -3246.896,
+        "y": 21.81,
+        "z": 4.859,
+        "heading": 4.0674
+      },
+      "pedSpawns": [
+        {
+          "x": -3241.781,
+          "y": 14.54,
+          "z": 4.85,
+          "heading": 0.2838
+        }
+      ]
+    },
+    {
+      "name": "FlyUS Hangar",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -3120.47,
+        "y": 43.346,
+        "z": 4.881,
+        "heading": 3.291
+      },
+      "pedSpawns": [
+        {
+          "x": -3119.05,
+          "y": 30.254,
+          "z": 4.833,
+          "heading": 0.0903
+        }
+      ]
+    },
+    {
+      "name": "VCAR Hangar",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -2831.246,
+        "y": 33.536,
+        "z": 4.626,
+        "heading": 4.5676
+      },
+      "pedSpawns": [
+        {
+          "x": -2839.226,
+          "y": 22.27,
+          "z": 4.712,
+          "heading": 5.8546
+        }
+      ]
+    },
+    {
+      "name": "Autograph Aviation, Hangar 1",
+      "types": [
+        "airportprivate"
+      ],
+      "wealth": 3,
+      "stop": {
+        "x": -2640.774,
+        "y": -38.222,
+        "z": 4.154,
+        "heading": 4.9269
+      },
+      "pedSpawns": [
+        {
+          "x": -2632.639,
+          "y": -37.199,
+          "z": 4.192,
+          "heading": 1.7385
+        }
+      ]
+    },
+    {
+      "name": "Pollo Diablo",
+      "types": [
+        "restaurant"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1626.686,
+        "y": -517.405,
+        "z": 2.955,
+        "heading": 5.9481
+      },
+      "pedSpawns": [
+        {
+          "x": -1624.564,
+          "y": -488.559,
+          "z": 3.161,
+          "heading": 2.1062
+        },
+        {
+          "x": -1617.734,
+          "y": -491.75,
+          "z": 3.161,
+          "heading": 0.3722
+        }
+      ]
+    },
+    {
+      "name": "Little Cuba Liquor",
+      "types": [
+        "liquor"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1536.121,
+        "y": -630.196,
+        "z": 2.939,
+        "heading": 3.1195
+      },
+      "pedSpawns": [
+        {
+          "x": -1534.873,
+          "y": -637.292,
+          "z": 3.05,
+          "heading": 0.085
+        }
+      ]
+    },
+    {
+      "name": "Gleamin' Wheelz Car Wash",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1568.82,
+        "y": -643.754,
+        "z": 2.972,
+        "heading": 4.2841
+      },
+      "pedSpawns": [
+        {
+          "x": -1571.1,
+          "y": -661.367,
+          "z": 3.097,
+          "heading": 4.9396
+        },
+        {
+          "x": -1563.69,
+          "y": -670.382,
+          "z": 3.119,
+          "heading": 1.0041
+        }
+      ]
+    },
+    {
+      "name": "Freightfate",
+      "types": [
+        "industry"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1514.769,
+        "y": -784.733,
+        "z": 2.785,
+        "heading": 5.5
+      },
+      "pedSpawns": [
+        {
+          "x": -1525.78,
+          "y": -799.299,
+          "z": 2.974,
+          "heading": 4.8659
+        }
+      ]
+    },
+    {
+      "name": "G. Hanson Aviation Academy",
+      "types": [
+        "school",
+        "college",
+        "office"
+      ],
+      "wealth": 1,
+      "stop": {
+        "x": -1646.484,
+        "y": -986.015,
+        "z": 3.34,
+        "heading": 4.3813
+      },
+      "pedSpawns": [
+        {
+          "x": -1637.56,
+          "y": -988.083,
+          "z": 3.499,
+          "heading": 1.3832
+        }
+      ]
+    },
+    {
+      "name": "Church",
+      "types": [
+        "religious",
+        "church"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1392.231,
+        "y": -970.237,
+        "z": 2.91,
+        "heading": 0.8111
+      },
+      "pedSpawns": [
+        {
+          "x": -1392.796,
+          "y": -979.384,
+          "z": 4.772,
+          "heading": 0.2183
+        }
+      ]
+    },
+    {
+      "name": "Rosa Betz Plaza Apartments",
+      "types": [
+        "apartment"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1317.33,
+        "y": -1023.167,
+        "z": 3.255,
+        "heading": 1.2786
+      },
+      "pedSpawns": [
+        {
+          "x": -1332.772,
+          "y": -1017.854,
+          "z": 4.743,
+          "heading": 4.3259
+        }
+      ]
+    },
+    {
+      "name": "Rosa Betz Plaza Apartments",
+      "types": [
+        "apartment"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1366.706,
+        "y": -1020.605,
+        "z": 4.17,
+        "heading": 5.9875
+      },
+      "pedSpawns": [
+        {
+          "x": -1356.613,
+          "y": -1010.049,
+          "z": 4.889,
+          "heading": 1.7016
+        }
+      ]
+    },
+    {
+      "name": "Apartment Building",
+      "types": [
+        "apartment"
+      ],
+      "wealth": 0,
+      "stop": {
+        "x": -1409.175,
+        "y": -1005.577,
+        "z": 2.875,
+        "heading": 4.9082
+      },
+      "pedSpawns": [
+        {
+          "x": -1400.857,
+          "y": -1002.607,
+          "z": 3.739,
+          "heading": 1.3789
         }
       ]
     }

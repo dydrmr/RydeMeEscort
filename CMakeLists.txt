@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(RydeMeEscort VERSION 0.9.0 LANGUAGES CXX)
+project(RydeMeEscort VERSION 0.9.1 LANGUAGES CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "ViceHook plugins are x64 only")
@@ -18,7 +18,7 @@ add_library(RydeMeEscort SHARED src/vicehook/plugin.cpp src/vicehook/game_viceho
             src/core/config.cpp src/core/mission.cpp src/core/categories.cpp
             src/core/dispatch.cpp src/core/surge.cpp src/core/regions.cpp src/core/gforce.cpp src/core/areas.cpp src/core/ridescore.cpp src/core/tips.cpp src/core/records.cpp src/core/promos.cpp src/core/mail.cpp src/core/fare.cpp src/core/spawner.cpp src/core/hazards.cpp src/core/held_up.cpp src/core/gates.cpp src/core/hud.cpp
             src/core/markers.cpp src/core/seating.cpp src/core/departures.cpp src/core/payments.cpp src/core/guides.cpp
-            src/core/doorlines.cpp src/core/bags.cpp src/core/waits.cpp)
+            src/core/doorlines.cpp src/core/bags.cpp src/core/trunk.cpp src/core/waits.cpp src/core/stories.cpp src/core/calls.cpp src/core/remarks.cpp)
 set_target_properties(RydeMeEscort PROPERTIES SUFFIX ".asi")
 target_include_directories(RydeMeEscort PRIVATE "${VICEHOOK_SDK}/inc" src/core third_party)
 target_link_libraries(RydeMeEscort PRIVATE "${VICEHOOK_SDK}/lib/ViceHook.lib")

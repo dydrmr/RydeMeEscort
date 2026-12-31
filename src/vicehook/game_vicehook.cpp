@@ -18,7 +18,9 @@
 #include "game.h"
 #include "door_models.h"
 #include "geometry.h"
+#include "hang.h"
 #include "payments.h"
+#include "key_guard.h"
 #include "phone_focus.h"
 #include "game_vicehook.h"
 
@@ -107,6 +109,61 @@ DWORD WINAPI watchForStalls(LPVOID) {
 std::deque<game::Input> g_inputs;  // filled by onKey, drained by the mod: both on the script thread
 std::set<int> g_held;              // keys pressed while typing, kept from the game until let go
 bool g_capture, g_captureNext, g_shift;  // capture: was the last frame typing?
+
+// The game window's key messages while typing (see key_guard.h). A message hook on the window's own thread, there only
+// while something is kept: unlike a window procedure of ours it comes off cleanly, whatever other mods put in between.
+KeyGuard g_guard;
+HHOOK g_messageHook = nullptr;
+DWORD g_messageThread = 0;
+
+LRESULT CALLBACK onMessage(int code, WPARAM removed, LPARAM l) {
+    if (code == HC_ACTION && l) {
+        MSG& m = *reinterpret_cast<MSG*>(l);
+        const int vk = static_cast<int>(m.wParam & 0xFF);
+        const ULONGLONG now = GetTickCount64();
+        bool keep = false;
+        switch (m.message) {
+            case WM_SYSKEYDOWN:
+                if (vk == VK_F4) break;  // Alt+F4 still closes the game
+                [[fallthrough]];
+            case WM_KEYDOWN: keep = g_guard.down(vk, (m.lParam & (1 << 30)) != 0, now); break;
+            case WM_KEYUP:
+            case WM_SYSKEYUP: keep = g_guard.up(vk, removed == PM_REMOVE); break;
+            case WM_CHAR:
+            case WM_SYSCHAR:
+            case WM_DEADCHAR:
+            case WM_SYSDEADCHAR: keep = g_guard.character(now); break;
+            default: break;
+        }
+        if (keep) m.message = WM_NULL, m.wParam = 0, m.lParam = 0;
+    }
+    return CallNextHookEx(nullptr, code, removed, l);
+}
+
+void unhookMessages() {
+    if (!g_messageHook) return;
+    UnhookWindowsHookEx(g_messageHook);
+    g_messageHook = nullptr;
+    g_messageThread = 0;
+}
+
+// Every frame, script thread.
+void guardMessages() {
+    if (!g_guard.active(GetTickCount64())) return unhookMessages();
+    const HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    const DWORD thread = front ? GetWindowThreadProcessId(front, &pid) : 0;
+    if (!thread || pid != GetCurrentProcessId()) return g_guard.lostFocus();
+    if (g_messageHook && thread == g_messageThread) return;
+    unhookMessages();
+    g_messageHook = SetWindowsHookExW(WH_GETMESSAGE, onMessage, nullptr, thread);
+    const DWORD error = g_messageHook ? 0 : GetLastError();
+    if (g_messageHook) g_messageThread = thread;
+    static bool said[2];
+    if (std::exchange(said[error != 0], true)) return;
+    game::log(error ? "typing: the game window's key messages can't be kept from it (error " + std::to_string(error) + ")"
+                    : std::string("typing: the game window's key messages are kept from it too"));
+}
 
 std::string utf8(const wchar_t* w, int n) {
     char out[16];
@@ -490,6 +547,7 @@ void start(HMODULE module) {
 // hiding the overlay, everyone's. In DllMain the thread can't be joined: wait for it to say it has left its loop.
 void stop() {
     keyboardHandlerUnregister(onKey);
+    if (g_messageHook) unhookMessages(), Sleep(20);  // a message may be in onMessage right now
     if (g_watcher) {
         SetEvent(g_stop);
         if (WaitForSingleObject(g_stopped, 500) == WAIT_OBJECT_0) Sleep(20);
@@ -519,7 +577,8 @@ void endFrame() {
     g_lastTick.store(GetTickCount64());
     game::checkWaypoint();
     game::updateRoute();
-    for (int vk : g_held) blockGameKey(vk);
+    for (int vk : g_held) blockGameKey(vk), g_guard.keep(vk, GetTickCount64());
+    guardMessages();
     g_capture = g_captureNext;  // read by onKey, which runs before the next tick
     g_captureNext = false;
 }
@@ -1722,8 +1781,11 @@ RouteState roadDistance(int ticket, float& metres, std::string& why) {
 }
 
 void putDoorsBack();
+void trunkBack();  // shuts the lid if we opened it
 
-// ---- Shopping bags. Which functions, in what order and with which values the game's own people get a store bag in hand was
+bool modelBox(std::uint64_t model, Position& low, Position& high);
+
+// ---- Bags and suitcases. Which functions, in what order and with which values the game's own people get a store bag in hand was
 // learned from reading EatMe (github.com/Vausito/eatme); no code was taken from it (its licence keeps that for itself).
 namespace {
 constexpr uint64_t kBestCarry = 0x1B73B694CB0FF758ull;  // _GET_OPTIMAL_CARRY_CONFIG(object, slot 0 to 2), for the log
@@ -1735,6 +1797,85 @@ std::vector<::Object> g_bags;  // the ones in the world, for unloadCleanup
 bool bagAndPed(const BagHandle& bag, const PedHandle& ped, ::Object& thing, ::Ped& them) {
     thing = ::Object{bag.a, bag.b};
     return thing.valid() && ENTITY::DOES_ENTITY_EXIST(thing) && existing(ped, them);
+}
+
+// The suitcases the game has no way of carrying (BagModel::ours): fixed to the hand by us, the arm posed by an unseen
+// briefcase carried in the same hand. How the hand's bone is turned isn't known beforehand: the case is first fixed to it
+// as it is, unseen, and what is missing is measured from that for a moment (they sway a little, so an average).
+constexpr uint64_t kBriefcaseModel = 0x273074FB26418A13ull;  // prop_am_bag_briefcase_01a
+constexpr int kLeftHandBone = 0x872E;                        // SKEL_L_HAND
+constexpr uint64_t kSettleMs = 700, kSkipMs = 100, kMeasureMs = 500;
+struct Hung {
+    enum class Step { Arm, Settle, Measure, Done } step = Step::Arm;
+    ::Object thing, helper;
+    BagModel model{};
+    uint64_t since = 0;
+    int samples = 0;
+    hang::Turn sum{{}, {}, {}};
+    hang::V at;
+};
+std::vector<Hung> g_hung;
+struct Fixed { PedHandle ped; uint64_t model; hang::V at, angles; };
+std::deque<Fixed> g_fixed;  // measured lately, by Ryder and suitcase: used again as they get it back
+
+std::vector<Hung>::iterator hungOf(uint64_t a, uint64_t b) {
+    return std::find_if(g_hung.begin(), g_hung.end(), [&](const Hung& h) { return h.thing.a == a && h.thing.b == b; });
+}
+hang::V hangVec(const Vector3& v) { return {v.x, v.y, v.z}; }
+hang::V pointOf(const ::Entity& e, float x, float y, float z) {
+    return hangVec(ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(e, vec({x, y, z})));
+}
+hang::Turn turnOf(const ::Entity& e) {
+    const hang::V at = pointOf(e, 0, 0, 0);
+    return {hang::unit(pointOf(e, 1, 0, 0) - at), hang::unit(pointOf(e, 0, 1, 0) - at), hang::unit(pointOf(e, 0, 0, 1) - at)};
+}
+void fixToHand(const ::Object& thing, const ::Ped& them, hang::V at, hang::V angles) {
+    if (ENTITY::IS_ENTITY_ATTACHED(thing)) ENTITY::DETACH_ENTITY(thing, FALSE, FALSE);
+    ENTITY::ATTACH_ENTITY_TO_ENTITY(thing, them, PED::GET_PED_BONE_INDEX(them, kLeftHandBone), vec({at.x, at.y, at.z}),
+                                    vec({angles.x, angles.y, angles.z}), FALSE, FALSE, FALSE, TRUE, 2);
+}
+// One tick of it. True once it hangs as it should.
+bool hangUp(Hung& h, const PedHandle& ped, const ::Ped& them) {
+    const uint64_t t = milliseconds();
+    const auto next = [&](Hung::Step step) { h.step = step, h.since = t; };
+    const auto done = [&](hang::V at, hang::V angles) {
+        fixToHand(h.thing, them, at, angles);
+        ENTITY::SET_ENTITY_VISIBLE(h.thing, TRUE);
+        next(Hung::Step::Done);
+    };
+    if (h.step == Hung::Step::Done) return true;
+    if (h.step == Hung::Step::Arm) {
+        if (!ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(h.helper, them)) return false;
+        const auto known = std::find_if(g_fixed.begin(), g_fixed.end(), [&](const Fixed& f) {
+            return f.ped.a == ped.a && f.ped.b == ped.b && f.model == h.model.key;
+        });
+        if (known != g_fixed.end()) done(known->at, known->angles);
+        else next(Hung::Step::Settle);
+    } else if (h.step == Hung::Step::Settle) {
+        if (t - h.since < kSettleMs) return false;
+        fixToHand(h.thing, them, {}, {});
+        next(Hung::Step::Measure);
+    } else if (t - h.since >= kSkipMs) {
+        Position low, high;
+        if (!modelBox(h.model.key, low, high)) return false;  // (bags.cpp gives up on it)
+        hang::Turn turn;
+        hang::V away;
+        hang::inLeftHand({low.x, low.y, low.z}, {high.x, high.y, high.z}, turnOf(them).y, h.model.drop, h.model.out, turn, away);
+        const hang::Turn hand = turnOf(h.thing), seen = hang::seenFrom(hand, turn);
+        h.sum = {h.sum.x + seen.x, h.sum.y + seen.y, h.sum.z + seen.z};
+        h.at = h.at + hang::seenFrom(hand, away);
+        h.samples++;
+        if (t - h.since < kMeasureMs) return false;
+        const hang::V at = h.at * (1.0f / static_cast<float>(h.samples)), angles = hang::angles(hang::straightened(h.sum));
+        g_fixed.push_back({ped, h.model.key, at, angles});
+        if (g_fixed.size() > 12) g_fixed.pop_front();
+        char text[200];
+        std::snprintf(text, sizeof text, "bag: %s fixed to the hand at %.3f %.3f %.3f, turned %.3f %.3f %.3f (%d looks)", h.model.name, at.x,
+                      at.y, at.z, angles.x, angles.y, angles.z, h.samples);
+        log(text);
+        done(at, angles);
+    }
+    return false;
 }
 }  // namespace
 
@@ -1761,6 +1902,25 @@ bool makeBag(const BagModel& model, const PedHandle& ped, BagHandle& out) {
     if (!::spawnObject(model.key, ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(them, vec({-0.3f, 0.45f, 0})), &bag)) return false;
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(bag, TRUE, TRUE);
     g_bags.push_back(bag);
+    if (model.ours) {
+        ENTITY::SET_ENTITY_VISIBLE(bag, FALSE);  // until it hangs in the hand
+        ENTITY::SET_ENTITY_COLLISION(bag, FALSE, FALSE, FALSE);
+        ::Object helper{};
+        const bool made = existing(ped, them) &&
+                          ::spawnObject(kBriefcaseModel, ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(them, vec({-0.3f, 0.45f, 0})), &helper);
+        if (made) {
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(helper, TRUE, TRUE);
+            ENTITY::SET_ENTITY_VISIBLE(helper, FALSE);
+            g_bags.push_back(helper);
+        }
+        Hung h;
+        h.thing = bag, h.helper = helper, h.model = model;
+        g_hung.push_back(h);
+        if (!made) {
+            removeBag({bag.a, bag.b});
+            return false;
+        }
+    }
     out = {bag.a, bag.b};
     // What the game itself would carry it with, once for each model: what to try next for one that sits wrong in the hand.
     static std::set<uint64_t> asked;
@@ -1779,6 +1939,7 @@ void handOverBag(const BagModel& model, const BagHandle& bag, const PedHandle& p
     ::Object thing;
     ::Ped them;
     if (!bagAndPed(bag, ped, thing, them)) return;
+    if (const auto h = hungOf(bag.a, bag.b); h != g_hung.end()) thing = h->helper;  // that one is carried, the suitcase follows
     vh::invoke<void>(kSetCarryingFlag, thing, kBagFlags, TRUE);
     TASK::TASK_CARRIABLE(thing, model.carry, them, kLeftHand, 0);
 }
@@ -1786,15 +1947,30 @@ void handOverBag(const BagModel& model, const BagHandle& bag, const PedHandle& p
 bool holdsBag(const BagHandle& bag, const PedHandle& ped) {
     ::Object thing;
     ::Ped them;
-    return bagAndPed(bag, ped, thing, them) && ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(thing, them) != FALSE;
+    if (!bagAndPed(bag, ped, thing, them)) return false;
+    if (const auto h = hungOf(bag.a, bag.b); h != g_hung.end()) {
+        if (!hangUp(*h, ped, them)) return false;
+        if (!ENTITY::DOES_ENTITY_EXIST(h->helper) || !ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(h->helper, them)) return false;
+    }
+    return ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY(thing, them) != FALSE;
 }
 
 void removeBag(const BagHandle& bag) {
+    bool carried = true;  // by the game, not fixed by us
+    if (const auto h = hungOf(bag.a, bag.b); h != g_hung.end()) {
+        const ::Object helper = h->helper;
+        g_hung.erase(h);
+        carried = false;
+        if (helper.valid()) removeBag({helper.a, helper.b});
+    }
     g_bags.erase(std::remove_if(g_bags.begin(), g_bags.end(), [&](const ::Object& o) { return o.a == bag.a && o.b == bag.b; }),
                  g_bags.end());
     alignas(16) ::Object thing{bag.a, bag.b};
     if (!thing.valid() || !ENTITY::DOES_ENTITY_EXIST(thing)) return;
-    if (ENTITY::IS_ENTITY_ATTACHED(thing)) PED::DETACH_CARRIABLE_ENTITY(thing, FALSE, FALSE);
+    if (ENTITY::IS_ENTITY_ATTACHED(thing)) {
+        if (carried) PED::DETACH_CARRIABLE_ENTITY(thing, FALSE, FALSE);
+        else ENTITY::DETACH_ENTITY(thing, FALSE, FALSE);
+    }
     OBJECT::DELETE_OBJECT(reinterpret_cast<Any>(&thing));  // a pointer, as DELETE_ENTITY takes
 }
 
@@ -1807,6 +1983,7 @@ void unloadCleanup() {
     if (const HMODULE hook = GetModuleHandleW(L"ViceHook.dll"))
         if (const auto remove = reinterpret_cast<BOOL (*)(uint32_t)>(GetProcAddress(hook, "phoneAppRemove"))) remove(kPhoneApp);
     putDoorsBack();
+    trunkBack();
     while (!g_bags.empty()) removeBag({g_bags.back().a, g_bags.back().b});
     if (g_immune) setImmunity(false);
     if (HazardState lights; g_hazardCar.valid() && hazardState(lights) && lights.on) switchHazards(false);
@@ -2241,7 +2418,7 @@ bool modelBox(std::uint64_t model, Position& low, Position& high) {
         if (b[2] - a[2] < 0.1f || std::max(b[0] - a[0], b[1] - a[1]) < 0.1f) return false;
         it = known.insert({model, {{a[0], a[1], a[2]}, {b[0], b[1], b[2]}}}).first;
         char text[160];
-        std::snprintf(text, sizeof text, "door model %016llX: x %.2f to %.2f, y %.2f to %.2f, z %.2f to %.2f",
+        std::snprintf(text, sizeof text, "model %016llX: x %.2f to %.2f, y %.2f to %.2f, z %.2f to %.2f",
                       static_cast<unsigned long long>(model), a[0], b[0], a[1], b[1], a[2], b[2]);
         log(text);
     }
@@ -2372,28 +2549,163 @@ PedStatus pedStatus(const PedHandle& ped) {
 // PLAY_PED_AMBIENT_SPEECH_NATIVE (0xD72BDB9D71FB0122) speaks only with its request filled as the game's scripts fill it
 // (a request with just the context returns true and says nothing). Layout from OberDriver 0.4.1 (MIT,
 // scripts/lib/ober_voice.luau, heard in game there) and VISE docs/re-deep/ambient-speech-1.0.2.1.md; byte offsets.
-bool sayLine(const PedHandle& ped, std::initializer_list<std::uint32_t> contexts) {
-    ::Ped me, them;
-    if (!existing(ped, them)) return false;
-    const bool toPlayer = player(me);
-    for (const std::uint32_t context : contexts) {
-        alignas(16) unsigned char request[0x88] = {};
-        const auto u32 = [&](int at, std::uint32_t v) { std::memcpy(request + at, &v, 4); };
-        u32(0x10, context);
-        u32(0x18, 0xFFFFFFFFu);  // variation: the game picks
-        u32(0x1C, 0xA7D938A5u);  // params: SPEECH_PARAMS_BEAT, the scripts' default
-        u32(0x24, 4);
-        u32(0x28, 2);
-        if (toPlayer) {  // who it's said to (the game picks the line by it): the 16-byte handle
-            std::memcpy(request + 0x2C, &me.a, 8);
-            std::memcpy(request + 0x34, &me.b, 8);
-        }
-        u32(0x3C, 2);
-        u32(0x40, 2);
-        request[0x44] = request[0x45] = request[0x46] = 1;
-        if (AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE(them, reinterpret_cast<Any>(request)) != FALSE) return true;
+bool sayLine(const PedHandle& ped, std::uint32_t context, bool insist) {
+    return sayTo(ped, playerPed(), context, insist);  // (the game picks the line by who it's said to)
+}
+
+PedHandle playerPed() {
+    ::Ped me;
+    return player(me) ? PedHandle{me.a, me.b} : PedHandle{};
+}
+
+void hush(const PedHandle& ped) {
+    static const bool can = nativeExists(0x90F124F047413F35ull);
+    ::Ped them;
+    if (can && existing(ped, them)) AUDIO::STOP_CURRENT_PLAYING_AMBIENT_SPEECH(them, 0);
+}
+
+namespace {
+constexpr std::uint64_t kPlayingLine = 0x56C92433B5671DD7ull;  // (ped) -> the line being said, 0 when silent
+}
+
+bool sayTo(const PedHandle& ped, const PedHandle& to, std::uint32_t context, bool insist, int take) {
+    ::Ped who, whom;
+    if (!existing(ped, who)) return false;
+    const bool toSomeone = existing(to, whom);
+    alignas(16) static unsigned char requests[4][0x90];  // the game may look at a request after the call
+    static int at = 0;
+    unsigned char* request = requests[at = (at + 1) % 4];
+    std::memset(request, 0, sizeof requests[0]);
+    const auto u32 = [&](int where, std::uint32_t v) { std::memcpy(request + where, &v, 4); };
+    u32(0x10, context);
+    u32(0x18, static_cast<std::uint32_t>(take));  // variation, -1: the game picks
+    u32(0x1C, insist ? 0xF85DD899u : 0xA7D938A5u);  // params: both as the game's scripts pass them
+    u32(0x24, 4);
+    u32(0x28, insist ? 1 : 2);
+    if (toSomeone) {
+        std::memcpy(request + 0x2C, &whom.a, 8);
+        std::memcpy(request + 0x34, &whom.b, 8);
     }
-    return false;
+    u32(0x3C, 2);
+    u32(0x40, 2);
+    request[0x44] = request[0x45] = request[0x46] = 1;
+    if (insist) u32(0x48, 1);
+    return AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE(who, reinterpret_cast<Any>(request)) != FALSE;
+}
+
+// (ped, 0, state, how long: -1 for good, 0, the phone's model: 0 theirs, 0); (ped, 0, 0); (ped) -> state
+constexpr std::uint64_t kPhoneOut = 0x2EFDEBB5CEDC5AA1ull, kPhoneAway = 0x90BBF18029130F9Dull, kPhoneState = 0xA0567FFC02A30D36ull;
+
+void phoneOut(const PedHandle& ped, int state) {
+    static const bool can = nativeExists(kPhoneOut) && nativeExists(kPhoneAway) && nativeExists(kPhoneState);
+    ::Ped them;
+    if (can && existing(ped, them)) vh::invoke<void>(kPhoneOut, them, FALSE, state, -1.0f, FALSE, static_cast<Any>(0), FALSE);
+}
+
+// (ped, state): one they have out already, as the game's phone goes from the hand to the ear (VISE does the same).
+constexpr std::uint64_t kPhoneTo = 0xC0E4642E65478112ull;
+
+void phoneTo(const PedHandle& ped, int state) {
+    static const bool can = nativeExists(kPhoneTo);
+    ::Ped them;
+    if (can && existing(ped, them)) vh::invoke<void>(kPhoneTo, them, state);
+}
+
+void phoneAway(const PedHandle& ped) {
+    static const bool can = nativeExists(kPhoneAway);
+    ::Ped them;
+    if (can && existing(ped, them)) vh::invoke<void>(kPhoneAway, them, FALSE, FALSE);
+}
+
+int phoneState(const PedHandle& ped) {
+    static const bool can = nativeExists(kPhoneState);
+    ::Ped them;
+    return can && existing(ped, them) ? vh::invoke<int>(kPhoneState, them) : -1;
+}
+
+// What the game's scripts do before they hand a ped a phone: the "item interaction" for a phone state is looked up, loaded, and
+// waited for (names from ViceHook's data/native-names.json).
+constexpr std::uint64_t kPhoneInteraction = 0x1DC671CA5DD91A31ull, kLoadInteraction = 0x5D521227FB0FD2B6ull,
+                        kInteractionLoaded = 0xB9F2DF547214DCD0ull, kUnloadInteraction = 0x93245F0797E99747ull;
+struct PhoneLoad {
+    PedHandle ped;
+    int state = 0, request = 0;
+    bool asked = false;
+};
+PhoneLoad g_phoneLoads[] = {{{}, 4}, {{}, 7}};  // looked at, at the ear
+
+bool loadPhone(const PedHandle& ped) {
+    static const bool can = nativeExists(kPhoneInteraction) && nativeExists(kLoadInteraction) && nativeExists(kInteractionLoaded) &&
+                            nativeExists(kUnloadInteraction);
+    ::Ped them;
+    if (!can || !existing(ped, them)) return true;
+    bool all = true;
+    for (PhoneLoad& l : g_phoneLoads) {
+        if (!l.asked) {
+            const auto interaction = vh::invoke<std::uint32_t>(kPhoneInteraction, them, l.state);
+            if (!interaction) continue;  // none fits them: nothing to wait for
+            l.ped = ped;
+            l.request = vh::invoke<int>(kLoadInteraction, them, 0, interaction, 0);
+            l.asked = true;
+        }
+        all = vh::invoke<BOOL>(kInteractionLoaded, them, l.request) != FALSE && all;
+    }
+    return all;
+}
+
+void unloadPhone() {
+    for (PhoneLoad& l : g_phoneLoads) {
+        ::Ped them;
+        if (l.asked && existing(l.ped, them)) vh::invoke<void>(kUnloadInteraction, them, l.request);
+        l.asked = false;
+    }
+}
+
+std::string phoneFacts(const PedHandle& ped) {
+    constexpr std::uint64_t kInInteraction = 0x7030AF245D52AA90ull;
+    static const bool canSee = nativeExists(kInInteraction), canName = nativeExists(kPhoneInteraction);
+    ::Ped them;
+    if (!existing(ped, them)) return "they are gone";
+    char text[160];
+    std::snprintf(text, sizeof text, "model %016llX, phone state %d", static_cast<unsigned long long>(vh::invoke<std::uint64_t>(0x6DEF2C9A2589560Cull, them)), phoneState(ped));
+    std::string out = text;
+    ::Ped me;
+    ::Vehicle car;
+    if (player(me) && playerCar(me, car))
+        for (int seat = 0; seat < 8; seat++)
+            if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, seat) == them) out += ", seat " + std::to_string(seat);
+    for (const PhoneLoad& l : g_phoneLoads) {
+        out += l.state == 4 ? "; to look at:" : "; at the ear:";
+        if (canName) {
+            std::snprintf(text, sizeof text, " interaction %08X", vh::invoke<std::uint32_t>(kPhoneInteraction, them, l.state));
+            out += text;
+        }
+        if (l.asked) out += vh::invoke<BOOL>(kInteractionLoaded, them, l.request) ? ", loaded" : ", not loaded";
+    }
+    if (canSee && vh::invoke<BOOL>(kInInteraction, them)) out += "; busy with an item";
+    return out + "; things in hand: " + std::to_string(inHands(ped).size());
+}
+
+bool speaking(const PedHandle& ped) {
+    ::Ped them;
+    return existing(ped, them) && AUDIO::IS_ANY_SPEECH_PLAYING(them) != FALSE;
+}
+
+bool saying(const PedHandle& ped, std::uint32_t context) {
+    static const bool can = nativeExists(kPlayingLine);
+    ::Ped them;
+    if (!can || !existing(ped, them) || AUDIO::IS_ANY_SPEECH_PLAYING(them) == FALSE) return false;
+    std::uint32_t whole = context;  // the game answers with the finished hash
+    whole += whole << 3;
+    whole ^= whole >> 11;
+    whole += whole << 15;
+    const auto now = vh::invoke<std::uint32_t>(kPlayingLine, them);
+    return now == whole || now == context;
+}
+
+bool hasLine(const PedHandle& ped, std::uint32_t context) {
+    ::Ped them;
+    return existing(ped, them) && AUDIO::DOES_CONTEXT_EXIST_FOR_THIS_PED(them, context, FALSE) != FALSE;
 }
 
 void makePassenger(const PedHandle& ped) {
@@ -2451,6 +2763,80 @@ bool seatDoorOpen(Seat seat) {
     return vh::invoke<float>(kDoorAngle, car, static_cast<int>(seat) + 1) > 0.03f;  // doors: 1 front right, 2 rear left, 3 rear right
 }
 
+// ---- The trunk
+namespace {
+constexpr int kBootDoor = 5;
+constexpr uint64_t kLidAngle = 0x098A5D55219FEBD4ull;    // GET_VEHICLE_DOOR_ANGLE_RATIO
+constexpr uint64_t kLidShut = 0xE02F15F695C3DB46ull;     // SET_VEHICLE_DOOR_SHUT
+constexpr uint64_t kLidBroken = 0xFD52CBFD168644A9ull;   // _IS_VEHICLE_DOOR_BROKEN
+constexpr uint64_t kHasDoor = 0x668E1BDBC2DA5019ull;     // does the vehicle have this door
+constexpr uint64_t kBehindCar = 0x81289C2011ED8A5Dull;   // VI_GET_VEHICLE_FRONT_OR_REAR_POSITION(car, TRUE: rear): where the game's scripts stand people to use a trunk
+::Vehicle g_trunkCar{};  // the car the player was last in
+bool g_lidOpen = false;  // opened by us
+}  // namespace
+
+bool trunk(Trunk& out) {
+    ::Ped me;
+    ::Vehicle car;
+    out = {};
+    if (playerCar(me, car)) {
+        if (g_lidOpen && !(car == g_trunkCar)) moveTrunk(false);  // (another car now)
+        g_trunkCar = car;
+    }
+    car = g_trunkCar;
+    if (!car.valid() || !ENTITY::DOES_ENTITY_EXIST(car)) return false;
+    const Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE);
+    out.car = {at.x, at.y, at.z};
+    out.heading = ENTITY::GET_ENTITY_HEADING(car);
+    const float s = std::sin(out.heading), c = std::cos(out.heading);
+    const auto ahead = [&](const Vector3& p) { return -(p.x - at.x) * s + (p.y - at.y) * c; };
+    static const bool canAngle = nativeExists(kLidAngle), canShut = nativeExists(kLidShut), canBroken = nativeExists(kLidBroken),
+                      canHas = nativeExists(kHasDoor), canBehind = nativeExists(kBehindCar);
+    if (canAngle) out.open = vh::invoke<float>(kLidAngle, car, kBootDoor);
+    // The lid's bone says where it is: ahead of the middle on a car with its engine in the back.
+    const int bone = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(car, static_cast<int>(joaat("boot")));
+    const float lid = bone > 0 ? ahead(ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(car, bone)) : 0;
+    const bool door = canHas && vh::invoke<bool>(kHasDoor, car, kBootDoor);
+    const bool broken = canBroken && vh::invoke<BOOL>(kLidBroken, car, kBootDoor) != FALSE;
+    out.usable = canShut && (door || bone > 0) && lid <= 0.2f && !broken;
+    // Where to stand: the game's own answer when it makes sense, else half a metre behind the model.
+    const uint64_t model = vh::invoke<uint64_t>(kGetEntityModel, car);
+    Position low, high;
+    const float tail = modelBox(model, low, high) ? low.y : -2.4f;
+    out.behind = {at.x + s * (0.6f - tail), at.y - c * (0.6f - tail), at.z};
+    Vector3 theirs = vec(out.behind);
+    if (canBehind) theirs = vh::invoke<Vector3>(kBehindCar, car, TRUE);
+    const float back = -ahead(theirs), side = (theirs.x - at.x) * c + (theirs.y - at.y) * s;
+    const bool sensible = back > -tail + 0.2f && back < -tail + 1.5f && std::fabs(side) < 0.6f;
+    if (sensible) out.behind = {theirs.x, theirs.y, at.z};
+    static uint64_t logged = 0;
+    if (logged != model) {
+        logged = model;
+        char text[220];
+        std::snprintf(text, sizeof text, "trunk: car %016llX: %s (door %d, lid bone %d, %.2f m ahead of the middle, broken %d); tail %.2f m behind, "
+                      "the game's place %.2f m behind and %.2f m aside: %s", static_cast<unsigned long long>(model), out.usable ? "usable" : "NOT usable",
+                      door, bone, lid, broken, -tail, back, side, !canBehind ? "not in this build" : sensible ? "used" : "not used");
+        log(text);
+    }
+    return true;
+}
+
+void moveTrunk(bool open) {
+    if (!g_trunkCar.valid() || !ENTITY::DOES_ENTITY_EXIST(g_trunkCar)) return;
+    g_lidOpen = open;
+    if (open) VEHICLE::SET_VEHICLE_DOOR_OPEN(g_trunkCar, kBootDoor, FALSE, FALSE);
+    else VEHICLE::SET_VEHICLE_DOOR_SHUT(g_trunkCar, kBootDoor, FALSE);
+}
+
+void trunkBack() {
+    if (g_lidOpen) moveTrunk(false);
+}
+
+void faceTowards(const PedHandle& ped, const Position& at, int ms) {
+    ::Ped them;
+    if (existing(ped, them)) TASK::TASK_TURN_PED_TO_FACE_COORD(them, vec(at), ms);
+}
+
 void placeInSeat(const PedHandle& ped, Seat seat) {
     ::Ped me, them;
     ::Vehicle car;
@@ -2501,6 +2887,34 @@ void cutScenario(const PedHandle& ped) {
     if (!existing(ped, them)) return;
     PED::SET_PED_CONFIG_FLAG(them, kLeaveAtOnce, TRUE);
     TASK::CLEAR_PED_TASKS(them, TRUE, FALSE);
+}
+
+std::vector<HeldThing> inHands(const PedHandle& ped) {
+    // VI_GET_ENTITY_IN_LEFT_HAND and VI_GET_ENTITY_IN_RIGHT_HAND
+    constexpr uint64_t kLeft = 0xECDA45FE2912BC38ull, kRight = 0x562E4C2A72A20A2Full;
+    static const bool can = nativeExists(kLeft) && nativeExists(kRight);
+    std::vector<HeldThing> things;
+    ::Ped them;
+    if (!can || !existing(ped, them)) return things;
+    for (const uint64_t hand : {kLeft, kRight}) {
+        const Entity thing = vh::invoke<Entity>(hand, them);
+        if (!thing.valid() || !ENTITY::DOES_ENTITY_EXIST(thing) || !ENTITY::IS_ENTITY_AN_OBJECT(thing)) continue;
+        if (things.empty() || things[0].a != thing.a || things[0].b != thing.b) things.push_back({thing.a, thing.b});  // (a map: both hands)
+    }
+    return things;
+}
+
+void hideThing(const HeldThing& thing) {
+    const ::Object object{thing.a, thing.b};
+    if (object.valid() && ENTITY::DOES_ENTITY_EXIST(object)) ENTITY::SET_ENTITY_VISIBLE(object, FALSE);
+}
+
+void removeThing(const HeldThing& thing) {
+    alignas(16) ::Object object{thing.a, thing.b};
+    if (!object.valid() || !ENTITY::DOES_ENTITY_EXIST(object)) return;
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(object, TRUE, TRUE);     // the game's own until now: only a script's can be deleted
+    if (ENTITY::IS_ENTITY_ATTACHED(object)) PED::DETACH_CARRIABLE_ENTITY(object, FALSE, FALSE);
+    OBJECT::DELETE_OBJECT(reinterpret_cast<Any>(&object));  // a pointer, as DELETE_ENTITY takes
 }
 
 void stopTasks(const PedHandle& ped) {
@@ -2866,6 +3280,7 @@ void phoneAppCapture(bool on) {
 void captureKeyboard() {
     g_captureNext = true;
     blockGameInput(VH_BLOCK_KEYBOARD);
+    g_guard.keepAll(GetTickCount64());
 }
 
 Read readFile(const char* file, std::string& content) {

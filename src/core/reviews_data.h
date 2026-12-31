@@ -807,6 +807,34 @@ inline const char* const kReviews[][55] = {
     },
 };
 
+// The driver left with their suitcase still in the trunk: 42 characters at most like the rest.
+inline const char* const kLuggageReviews[] = {
+    "Drove off with my suitcase. MY SUITCASE",
+    "Came with luggage. Left without",
+    "One star. And one suitcase, apparently",
+    "Enjoy my underwear, you thief",
+    "My toothbrush lives with a stranger now",
+    "Fastest getaway I've ever paid for",
+    "Escort service? More like luggage heist",
+    "Hope my swimsuit fits you, creep",
+    "Dropped me off. Kept my bags. Bold",
+    "Stole my suitcase and my will to travel",
+    "That trunk is a one-way trip",
+    "I packed for a week. You wore it by noon",
+    "Call me. Or have my socks call me",
+    "Great driver, if you hate owning things",
+    "All my pants are in that car. ALL of them",
+    "Lost luggage without even flying",
+    "The airline would've lost it slower",
+    "Tip? You already took everything I own",
+    "Now I own one outfit and a grudge",
+    "Check the pawn shops for my luggage",
+    "Smooth ride. Smoother robbery",
+    "Trunk space free. Getting it back, extra",
+    "I waved goodbye. To my suitcase",
+    "Vacation cancelled. Trunk still full",
+};
+
 // About a collision, by how hard the worst one of the ride was (tips::Crash, from ridescore::crashKind): 55 lines each,
 // 42 characters at most like the rest. None says what was hit or how often: the mod doesn't know the first, and the
 // second would need lines of its own.

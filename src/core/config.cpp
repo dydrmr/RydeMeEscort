@@ -128,7 +128,8 @@ const char* const kDefaults =
     "; RideLog=1: every ride also added as a line to RydeMeRides.csv (for a spreadsheet). The mod never reads it.\r\n"
     "RideLog=0\r\n";
 // Debug isn't in the template on purpose: off, and hidden from players. "[Debug]" "Debug=1" added by
-// hand still works, and upgraded() carries it over when it rewrites the file.
+// hand still works, and upgraded() carries it over when it rewrites the file. So do these, under it.
+constexpr const char* kForce[] = {"ForceRyders", "ForceLuggage", "ForceConversation", "ForceIncomingCall", "ForceOutgoingCall"};
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -174,7 +175,7 @@ std::string missingKeys(const std::string& text) {
 // Settings that are gone: a file that still has one is rewritten without it.
 constexpr const char* kRetired[] = {"GForceSensitivity", "TipWeightComfort", "TipWeightPunctuality", "TipWeightCondition",
                                     "TipWeightWait", "TipWeightDropOff", "GroupPeds", "PassengerPeds", "CheckSeats",
-                                    "CheckDamage", "MarkerColor", "RouteColor", "RideRoute", "PhoneIcon"};
+                                    "CheckDamage", "MarkerColor", "RouteColor", "RideRoute", "PhoneIcon", "RyderPhoneVolume"};
 
 std::string retiredKeys(const std::string& text) {
     std::string out, line;
@@ -212,7 +213,15 @@ std::string upgraded(const std::string& old) {
     std::string debug;  // not in the template (hidden): kept while it is on
     for (const auto& [k, v] : values)
         if (k == "debug") debug = v;
-    if (truth(debug)) out += "\r\n[Debug]\r\nDebug=" + debug + "\r\n";
+    if (truth(debug)) {
+        out += "\r\n[Debug]\r\nDebug=" + debug + "\r\n";
+        for (const char* key : kForce)
+            for (auto it = values.rbegin(); it != values.rend(); ++it)
+                if (it->first == lower(key)) {  // the last one, as when reading
+                    out += std::string(key) + "=" + it->second + "\r\n";
+                    break;
+                }
+    }
     return out;
 }
 
@@ -293,6 +302,11 @@ Settings load() {
         else if (key == "declinekey") out.declineKey = value;
         else if (key == "honkkey") out.honkKey = value;
         else if (key == "debug") out.debug = truth(value);
+        else if (key == "forceluggage") out.forceLuggage = std::max(0, std::min(3, std::atoi(value.c_str())));
+        else if (key == "forceryders") out.forceRyders = std::max(0, std::min(3, std::atoi(value.c_str())));
+        else if (key == "forceconversation") out.forceConversation = truth(value);
+        else if (key == "forceincomingcall") out.forceIncomingCall = truth(value);
+        else if (key == "forceoutgoingcall") out.forceOutgoingCall = truth(value);
         else if (key == "units") out.miles = lower(value) != "km";
         else if (key == "targetmarker") out.targetMarker = truth(value);
         else if (key == "passengermarkers") out.passengerMarkers = truth(value);
@@ -331,6 +345,7 @@ Settings load() {
         else if (key == "averagespeed") number(value, averageSpeed);
         else if (key == "routefactor") number(value, out.rates.routeFactor);
     }
+    if (!out.debug) out.forceRyders = out.forceLuggage = 0, out.forceConversation = out.forceIncomingCall = out.forceOutgoingCall = false;
     out.rates.averageKmh = out.miles ? averageSpeed * 1.609344f : averageSpeed;
     return out;
 }

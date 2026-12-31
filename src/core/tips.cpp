@@ -106,6 +106,11 @@ std::string crashReview(Crash crash) {
     return fresh(reviews_data::kCrashReviews[kind], recent[kind], 20);
 }
 
+std::string luggageReview() {
+    static std::vector<int> recent;
+    return fresh(reviews_data::kLuggageReviews, recent, 12);
+}
+
 const char* crashName(Crash crash) {
     static const char* const kNames[] = {"no crash", "bump", "crash", "bad crash", "wreck"};
     return kNames[static_cast<int>(crash)];

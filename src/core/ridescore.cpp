@@ -38,6 +38,7 @@ struct Incident {
     bool on = false;
     std::uint64_t chargedFrom = 0, roughAt = 0;
     int kind = -1;  // charged in this 3 s stretch
+    bool bump = false;  // for a bump, too
 } g_incident;
 
 struct Crash {
@@ -45,6 +46,7 @@ struct Crash {
     std::uint64_t firstAt = 0, lastAt = 0;
     float strongest = 0, charged = 0;
     int readings = 0;
+    int felt = 0;  // 1: as a bump, 2: as a crash
 } g_crash;
 
 int grade(float v, float a, float b, float c) { return v < a ? -1 : v < b ? 0 : v < c ? 1 : 2; }
@@ -84,6 +86,7 @@ void charge(std::uint64_t now, int kind, float level, bool bump) {
     if (before >= 0) g_score.incidents[before]--;
     g_score.incidents[kind]++;
     g_incident.kind = kind;
+    if (bump && !g_incident.bump) g_incident.bump = true, g_score.felt[0]++;  // (one that gets worse is still the same bump)
     const Sample& s = g_recent.back();
     static const char* const kHow[] = {"Firm", "Hard", "Violent"};
     const char* what = bump ? "bump or landing" : std::fabs(s.x) > std::fabs(s.y) ? "cornering" : s.y < 0 ? "braking" : "acceleration";
@@ -178,6 +181,7 @@ void sample(std::uint64_t now, float x, float y, float z, float speed) {
         if (now - in.chargedFrom >= kAgainMs) {
             in.chargedFrom = now;
             in.kind = -1;
+            in.bump = false;
         }
         const int byLevel = grade(g, kLimit, kHard, kViolent);
         const int kind = std::max(byLevel, byBump);
@@ -209,6 +213,8 @@ void collision(std::uint64_t now, float intensity) {
     g_crash.readings++;
     g_crash.strongest = std::max(g_crash.strongest, intensity);
     if (intensity >= kFreeReading) forgive(now);
+    const int felt = g_crash.excused ? 0 : std::min(crashKind(g_crash.strongest), 2);
+    if (felt > g_crash.felt) g_crash.felt = felt, g_score.felt[felt - 1]++;
     const float cost = g_crash.excused ? 0 : crashPoints(g_crash.strongest) * g_collision * g_strictness;
     if (cost > g_crash.charged) {
         g_score.crashes = std::min(kCrashMost, g_score.crashes + cost - g_crash.charged);
@@ -221,15 +227,15 @@ void collision(std::uint64_t now, float intensity) {
     }
 }
 
-float Parts::total() const { return std::max(0.0f, 100 - driving - crashes - late - car - wait - dropOff); }
+float Parts::total() const { return std::max(0.0f, 100 - driving - crashes - late - car - wait - dropOff - luggage); }
 
 Parts Parts::stricter(float x) const {
     return {driving, crashes, std::min(kLateMost, late * x), std::min(kCarMost, car * x), std::min(kWaitMost, wait * x),
-            std::min(kDropOffMost, dropOff * x)};
+            std::min(kDropOffMost, dropOff * x), luggage};
 }
 
 Parts Parts::rounded() const {
-    return {std::round(driving), std::round(crashes), std::round(late), std::round(car), std::round(wait), std::round(dropOff)};
+    return {std::round(driving), std::round(crashes), std::round(late), std::round(car), std::round(wait), std::round(dropOff), luggage};
 }
 
 float late(std::uint64_t rideMs, std::uint64_t etaMs) {

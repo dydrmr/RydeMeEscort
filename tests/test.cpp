@@ -13,16 +13,21 @@
 #include <set>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <vector>
 
 #include "bags.h"
+#include "hang.h"
+#include "trunk.h"
 #include "waits.h"
 #include "categories.h"
 #include "dispatch.h"
 #include "areas.h"
 #include "reviews_data.h"
 #include "tips.h"
+#include "remarks.h"
+#include "walla.h"
 #include "ridescore.h"
 #include "pace.h"
 #include "premium.h"
@@ -38,6 +43,7 @@
 #include "editor.h"
 #include "hazards.h"
 #include "held_up.h"
+#include "key_guard.h"
 #include "phone_focus.h"
 #include "hud.h"
 #include "locations.h"
@@ -46,6 +52,9 @@
 #include "config.h"
 #include "ryde_range.h"
 #include "seating.h"
+#include "stories.h"
+#include "calls.h"
+#include "talk_plan.h"
 #include "surge.h"
 
 static std::deque<game::Input> keys;
@@ -328,15 +337,138 @@ bool spawnPed(const Position& at, float, int, PedHandle& out) {
     peds[nextPed++].born = at;
     return true;
 }
+PedHandle playerPed() { return {777, 0}; }
 PedStatus pedStatus(const PedHandle& h) {
+    if (h.a == 777) return {true, false, false, true, true, {}};
     const FakePed& p = peds.at(h.a);
     return {true, p.dead, p.fleeing, p.seated, true, p.at};
 }
-int spoken = 0;  // lines said (sayLine)
-std::vector<std::uint32_t> spokenContexts;
-bool sayLine(const PedHandle&, std::initializer_list<std::uint32_t> contexts) {
-    spoken++;
-    spokenContexts.push_back(*contexts.begin());
+// Hellos, goodbyes and reactions (remarks.h): remarkVoice says which of them a ped has; one takes 1.5 s.
+struct FakeRemark { std::uint64_t ped = 0; std::uint32_t line = 0; std::uint64_t at = 0; bool insisted = false; };
+std::vector<FakeRemark> remarksSaid;
+const std::vector<std::string> kRemarks = {
+    "greet_friendly", "greet_friendly_male", "greet_friendly_female", "goodbye_response", "thanks_friendly", "generic_disappointed",
+    "insult_mutter", "go_to_hell", "generic_outrage_callout", "generic_outrage_insult", "bump", "bump_agitated", "generic_shocked",
+    "generic_shocked_high", "incoming_reaction", "generic_frightened", "generic_frightened_high",
+    "generic_outrage_driving", "generic_curse_to_self", "fuck_you_back"};
+std::function<std::vector<std::string>(std::uint64_t)> remarkVoice = [](std::uint64_t) { return kRemarks; };
+bool remarksShy = false;  // a remark has to be insisted on
+std::vector<std::uint64_t> hushes;
+// What the driver says: driverMute has the lines not in their voice.
+struct DriverLine { std::uint64_t to = 0; std::uint32_t line = 0; std::uint64_t at = 0; };
+std::vector<DriverLine> driverSaid;
+std::set<std::uint32_t> driverMute;
+bool driverChecks = false;  // the check of a voice knows the driver's
+int driverOver = 0;  // spoke while the one spoken to did
+bool driverSpeaking(std::uint32_t line = 0) {
+    return !driverSaid.empty() && (!line || driverSaid.back().line == line) && milliseconds() - driverSaid.back().at < 1500;
+}
+bool fits(const remarks::Names& names, std::uint32_t line) {
+    return std::any_of(names.begin(), names.end(), [&](const char* n) { return remarks::lineOf(n) == line; });
+}
+bool isRemark(std::uint32_t line) {
+    return std::any_of(kRemarks.begin(), kRemarks.end(), [&](const std::string& n) { return stories::lineId(n.c_str()) == line; });
+}
+std::string remarkName(std::uint32_t line) {
+    for (const auto& n : kRemarks) if (stories::lineId(n.c_str()) == line) return n;
+    return "?";
+}
+bool sayLine(const PedHandle& h, std::uint32_t line, bool insist) {
+    if (!isRemark(line)) return true;  // (a phone call's last try)
+    if (remarksShy && !insist) return false;
+    const auto voice = remarkVoice(h.a);
+    assert(std::any_of(voice.begin(), voice.end(), [&](const std::string& n) { return stories::lineId(n.c_str()) == line; }));
+    remarksSaid.push_back({h.a, line, milliseconds(), insist});
+    return true;
+}
+bool remarking(const PedHandle& h, std::uint32_t line = 0) {
+    return std::any_of(remarksSaid.begin(), remarksSaid.end(),
+                       [&](const FakeRemark& r) { return r.ped == h.a && (!line || r.line == line) && milliseconds() - r.at < 1500; });
+}
+// Stories: storyVoice says which lines a ped has; a line takes 3 s.
+struct FakeLine { std::uint64_t ped = 0, to = 0, at = 0; std::uint32_t line = 0; bool insisted = false; int take = -1; };
+std::vector<FakeLine> storyLines;
+constexpr std::uint32_t kChatter = 0xC4F11994u;
+int chatterTakes = 0;  // recordings of the calls' chatter in every voice; 0: not in the voice
+int storyAsks = 0;
+bool storyOnRide = true, storyShy = false;  // shy: a line has to be insisted on
+std::vector<std::string> storyParts(const std::string& topic, const char* side, int count) {
+    std::vector<std::string> out;
+    for (int i = 1; i <= count; i++) out.push_back(topic + "_" + side + "_part" + std::to_string(i));
+    return out;
+}
+std::vector<std::string> both(std::vector<std::string> a, const std::vector<std::string>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+std::function<std::vector<std::string>(std::uint64_t)> storyVoice = [](std::uint64_t) {
+    return both({"generic_greet"}, both(storyParts("group_vc_party_scene", "initiate", 4), storyParts("group_vc_party_scene", "respond", 4)));
+};
+std::map<std::uint64_t, std::uint64_t> voiceAsked;  // a voice answers 500 ms after it is first asked
+std::map<std::uint64_t, std::uint64_t> phones;  // who has one out, since when
+std::map<std::uint64_t, int> phoneStates;
+bool ringing = false;  // a Ryder's phone
+bool phonesWork = true, phonesLookable = true, phonesRaise = true;
+int phonesOut = 0, phonesRefused = 0;  // refused: that many orders to come
+int phoneLoadMs = 300, phonesLoaded = 0;
+std::uint64_t phoneAsked = 0;
+bool loadPhone(const PedHandle&) {
+    if (!phoneAsked) phoneAsked = milliseconds(), phonesLoaded++;
+    return milliseconds() - phoneAsked >= static_cast<std::uint64_t>(phoneLoadMs);
+}
+void unloadPhone() { if (phoneAsked) phoneAsked = 0, phonesLoaded--; }
+std::string phoneFacts(const PedHandle&) { return "facts"; }
+void phoneOut(const PedHandle& h, int state) {
+    assert((state == 4 || state == 7) && peds.at(h.a).seated);
+    if (phonesRefused > 0) { phonesRefused--, phonesOut++; return; }
+    if (phonesWork && (state == 7 || phonesLookable)) phones[h.a] = milliseconds(), phoneStates[h.a] = state;
+    phonesOut++;
+}
+void phoneTo(const PedHandle& h, int state) {
+    assert(state == 7 && phones.count(h.a) && phoneStates[h.a] == 4);
+    if (phonesRaise) phoneStates[h.a] = state;
+}
+void phoneAway(const PedHandle& h) { phones.erase(h.a); }
+int phoneState(const PedHandle& h) { return phones.count(h.a) ? phoneStates[h.a] : -1; }
+void hush(const PedHandle& h) {
+    hushes.push_back(h.a);
+    for (auto& l : storyLines) if (l.ped == h.a && milliseconds() - l.at < 3000) l.at = milliseconds() - 3000;
+    for (auto& r : remarksSaid) if (r.ped == h.a && milliseconds() - r.at < 1500) r.at = milliseconds() - 1500;
+}
+bool speaking(const PedHandle& h) {
+    if (h.a == 777) return driverSpeaking();
+    return remarking(h) || std::any_of(storyLines.begin(), storyLines.end(), [&](const FakeLine& l) { return l.ped == h.a && milliseconds() - l.at < 3000; });
+}
+bool saying(const PedHandle& h, std::uint32_t line) {
+    if (h.a == 777) return driverSpeaking(line);
+    return remarking(h, line) || std::any_of(storyLines.begin(), storyLines.end(), [&](const FakeLine& l) { return l.ped == h.a && l.line == line && milliseconds() - l.at < 3000; });
+}
+bool hasLine(const PedHandle& h, std::uint32_t line) {
+    if (h.a == 777) return driverChecks && !driverMute.count(line);
+    if (storyOnRide && milliseconds() - voiceAsked.emplace(h.a, milliseconds()).first->second < 500) return false;
+    if (line == kChatter) return chatterTakes > 0;
+    auto voice = storyVoice(h.a);
+    if (storyOnRide || line != stories::lineId("goodbye_response")) voice = both(voice, remarkVoice(h.a));  // (a phone call ends with that one)
+    return std::any_of(voice.begin(), voice.end(), [&](const std::string& n) { return stories::lineId(n.c_str()) == line; });
+}
+bool sayTo(const PedHandle& h, const PedHandle& to, std::uint32_t line, bool insist, int take) {
+    if (h.a == 777) {
+        if (driverMute.count(line)) return true;  // accepted, and nothing heard
+        driverOver += speaking(to);
+        if (insist && !driverSaid.empty() && driverSaid.back().to == to.a && driverSaid.back().line == line) driverSaid.pop_back();  // asked again after a jump in time
+        driverSaid.push_back({to.a, line, milliseconds()});
+        return true;
+    }
+    storyAsks++;
+    // On a ride only between setting off and stopping at the drop-off, and only by people in the car.
+    assert(!storyOnRide || mission::stage() == mission::Stage::Driving || mission::stage() == mission::Stage::StoppingAtDestination);
+    assert(h.a != to.a && peds.at(h.a).seated && (!to.a || peds.at(to.a).seated));
+    assert(!ringing && (to.a || !phonesWork || phoneStates[h.a] == 7 || !phonesRaise));
+    assert(!phonesWork || (phones.count(h.a) > 0) == !to.a);  // to nobody here: on the phone
+    if (storyShy && !insist) return false;
+    if (!hasLine(h, line)) return false;
+    if (line == kChatter && take > chatterTakes) return true;  // accepted, and nothing heard
+    storyLines.push_back({h.a, to.a, milliseconds(), line, insist, take});
     return true;
 }
 void makePassenger(const PedHandle& h) { peds.at(h.a).friendly = true; }
@@ -371,6 +503,22 @@ void removeBag(const BagHandle& b) {
     if (openingDoor.erase(bag->second.ped) && enterWorks) peds.at(bag->second.ped).seated = true;  // their hand is free: they get in
     worldBags.erase(bag);
 }
+// The trunk: half a second to open or shut.
+bool trunkUsable = true, trunkSticks = false, noTrunkWalk = false;
+bool lidWanted = false;
+std::uint64_t lidAt = 0;
+int lidsOpened = 0, lidsShut = 0;
+bool trunk(Trunk& t) {
+    const float part = trunkSticks ? 0 : std::min(1.0f, static_cast<float>(now - lidAt) / 500);
+    t = {trunkUsable, lidWanted ? part : lidAt ? 1 - part : 0, here, {here.x + 3 * std::sin(1.5708f), here.y - 3 * std::cos(1.5708f), here.z}, 1.5708f};
+    return true;
+}
+void moveTrunk(bool open) {
+    assert(open != lidWanted);
+    lidWanted = open, lidAt = now;
+    (open ? lidsOpened : lidsShut)++;
+}
+void faceTowards(const PedHandle& h, const Position&, int) { assert(peds.count(h.a)); }
 // Scenarios: begun 400 ms after the order, over 900 ms after they are asked to end it.
 struct FakeScenario { std::uint32_t id = 0; std::uint64_t from = 0, until = 0; };
 std::map<std::uint64_t, FakeScenario> scenarios;
@@ -387,7 +535,21 @@ bool inScenario(const PedHandle& h) {
     const auto s = scenarios.find(h.a);
     return s != scenarios.end() && now >= s->second.from && (!s->second.until || now < s->second.until);
 }
+// What a scenario puts in their hand: there while it lasts, then on the ground.
+std::map<std::uint64_t, bool> heldThings;  // by the ped's number: hidden or not
+int thingsHidden = 0, thingsRemoved = 0;
+std::vector<HeldThing> inHands(const PedHandle& h) {
+    if (!inScenario(h)) return {};
+    heldThings.emplace(h.a, false);
+    return {{h.a, 7}};
+}
+void hideThing(const HeldThing& t) { thingsHidden++, heldThings.at(t.a) = true; }
+void removeThing(const HeldThing& t) {
+    assert(heldThings.at(t.a) && !inScenario({t.a, 0, 0}));  // out of sight first, and the scenario is over
+    heldThings.erase(t.a), thingsRemoved++;
+}
 void cutScenario(const PedHandle& h) {
+    assert(!inScenario(h) || (heldThings.count(h.a) && heldThings[h.a]));  // else it falls in plain view
     scenariosEnded++;
     const auto s = scenarios.find(h.a);
     if (!scenariosStick && s != scenarios.end()) s->second.until = now + 50;
@@ -406,6 +568,7 @@ void walkToPlayer(const PedHandle& h, float speed) {
 }
 float farthestToDoor = 0;  // the longest walk ordered to a point beside the car
 void walkTo(const PedHandle& h, const Position& at, float) {
+    if (noTrunkWalk && std::fabs(geometry::distance(at, here) - 3) < 0.4f) return;
     if (geometry::distance(at, here) < 2.5f) farthestToDoor = std::max(farthestToDoor, geometry::distance(peds.at(h.a).at, at));
     peds.at(h.a).at = at;
 }
@@ -509,6 +672,9 @@ void notify(const std::string& t) {
 }
 void setSoundVolume(int v) { soundVolume = v; }
 int acceptedSounds = 0;
+std::vector<Sound> callSounds;
+int callEnds = 0;
+Sound ringsNow = Sound::Ringtone;
 void playSound(Sound s) {
     if (soundVolume <= 0) return;
     if (s == Sound::RideRequest) { requestSounds++; requestAt = now; }
@@ -517,8 +683,19 @@ void playSound(Sound s) {
     if (s == Sound::Pickup) pickupSounds++;
     if (s == Sound::RideComplete) completeSounds++;
     if (s == Sound::RydeAccepted) acceptedSounds++;
+    if (s == Sound::CallEnd) { callEnds++; return; }
+    if (s >= Sound::CallDial) callSounds.push_back(s), ringing = s >= Sound::Ringtone || ringing;
+    assert(static_cast<int>(s) < static_cast<int>(Sound::Ringtone) + kRingtones);
+    if (s >= Sound::Ringtone) ringsNow = s;
 }
+void stopSound(Sound s) { ringing = ringing && s != ringsNow; }
 void stopSounds() {}
+std::vector<std::pair<int, std::uint64_t>> wallas;  // the other end's phrases, and when
+int wallaStops = 0;
+Position phoneAt{};
+void phoneSoundsAt(const Position& at) { phoneAt = at; }
+void playWalla(int phrase) { wallas.push_back({phrase, now}); }
+void stopWalla() { wallaStops++; }
 void log(const std::string&) {}
 }  // namespace game
 
@@ -557,6 +734,8 @@ static void chargesInOrder(const std::vector<std::string>& texts) {
 }
 
 int main() {
+    assert(bags::chances.luggage == 70 && bags::chances.briefcase == 70 && bags::chances.shopping == 60);
+    bags::chances.luggage = bags::chances.briefcase = bags::chances.goingHome = 0;  // on in their own part, at the end
     {  // debug: off and not in the file written; added by hand it works, and survives rewrites and the phone app's saves
         ini.clear();
         assert(!config::load().debug && !ini.empty() && ini.find("ebug") == std::string::npos);
@@ -572,6 +751,15 @@ int main() {
         assert(config::load().debug && ini == settled);
         ini = "[Debug]\r\nDebug=1\r\n";  // nothing else in it
         assert(config::load().debug && config::load().debug && config::missingKeys(ini).empty());
+        const std::string force = "ForceRyders=2\r\nForceLuggage=3\r\nForceConversation=1\r\nForceIncomingCall=1\r\nForceOutgoingCall=0\r\n";
+        ini = "[Debug]\r\nDebug=1\r\n" + force;  // kept as the file is rewritten and saved, like Debug
+        for (int i = 0; i < 2; i++) {
+            const auto s = config::load();
+            assert(s.debug && s.forceRyders == 2 && s.forceLuggage == 3 && s.forceConversation && s.forceIncomingCall && !s.forceOutgoingCall);
+            assert(ini.find("[Debug]\r\nDebug=1\r\n" + force) != std::string::npos && config::save({{"MinDistance", "805"}}));
+        }
+        ini = "Debug=0\r\n" + force;  // nothing without Debug
+        assert(!config::load().forceRyders && !config::load().forceLuggage && !config::load().forceConversation && ini.find("Force") == std::string::npos);
         ini = "[Debug]\r\nDebug=0\r\n";
         assert(!config::load().debug && ini.find("ebug") == std::string::npos);
         ini = "Debug=1\r\n";  // the checks below use the debug tools
@@ -1934,7 +2122,7 @@ int main() {
         doors = 3;
         for (int i = 0; i < 600; i++) frame(100);
         assert(!mission::requestUp());
-        const auto headline = [&](const char* t) { frame(100); return std::find(drawn.begin(), drawn.end(), t) != drawn.end(); };
+        const auto headline = [&](const char* t) { frame(100), frame(300); return std::find(drawn.begin(), drawn.end(), t) != drawn.end(); };
         assert(headline("Car needs rear doors"));  // whole, not cut short
         doors = 15, atWheel = false;
         assert(headline("Get in the driver's seat"));
@@ -1958,8 +2146,32 @@ int main() {
         assert(!mission::active());
     }
 
-    int parties = 0;
+    {  // whether and when a conversation begins
+        using namespace talkplan;
+        const Tuning& t = tuning;
+        assert(make(50, 51, 0, t.storyMs, 600000).state == State::None && make(50, 50, 0, t.storyMs, 600000).state == State::Planned);
+        assert(make(50, 1, 0, t.storyMs, 600000).at == t.from && make(50, 1, 1, t.storyMs, 600000).at == t.to);
+        const Plan tight = make(50, 1, 1, 55000, 60000);  // only just long enough: right away
+        assert(tight.state == State::Planned && tight.at < 0.09f && tight.at > 0.07f);
+        assert(make(50, 1, 0, 55000, 50000).state == State::None && make(50, 1, 0, 55000, 0).state == State::None);
+        Plan p = make(50, 1, 0.5f, 55000, 300000);
+        assert(!due(p, 0.1f, 270000, 60000) && p.note == "at 25% of the way, now 10%");
+        assert(!due(p, 0.3f, 210000, 9000) && p.note.find("waiting for calm") != std::string::npos);
+        Plan late = p, early = p;
+        assert(due(p, 0.3f, 210000, 10000) && p.state == State::Begun && !due(p, 0.4f, 200000, 60000));
+        assert(!due(late, 0.8f, 40000, 5000) && late.note == "skipped: no calm moment in time" && late.state == State::None);
+        assert(!due(early, 0.2f, 40000, 60000) && early.note == "skipped: too little drive left");
+    }
+    // The rides below: always one, right away, but for the one that says otherwise.
+    const talkplan::Tuning always{100, 100, 0, 0, 0, 0, 0, 0}, quarter{100, 100, 0.25f, 0.25f, 1000, 1000, 1000, 10000};
+    talkplan::tuning = always;
+    int waitedFor = 0;
+    int parties = 0, talks = 0, talksShown = 0, talksQuiet = 0, called = 0;
+    const auto truthy = [](const char* key) { return ini.find(std::string(key) + "=1") != std::string::npos; };
     int ridesSeen = 0, passengersSeen = 0, hellosHeard = 0, byesHeard = 0;
+    std::map<std::string, int> remarksHeard;
+    int driverByes = 0;
+    std::function<void()> driverCheck;
     const auto seconds = [&](const char* label) {  // the figure drawn after the row's label: "1:05 ..."
         frame(100);
         for (std::size_t i = 0; i + 1 < drawn.size(); i++)
@@ -1973,7 +2185,11 @@ int main() {
     };
     auto ride = [&](bool makeDump) {
         const std::uint64_t first = nextPed;
-        const int spokenBefore = game::spoken;  // the lead passenger's hello, once seated
+        const auto notesBefore = static_cast<std::ptrdiff_t>(notes.size());
+        for (int i = 0; i < 30 && remarks::any(); i++) frame(100);
+        if (driverCheck) driverCheck(), driverCheck = nullptr;
+        const std::size_t spokenBefore = game::remarksSaid.size();  // the hellos, once seated
+        const std::size_t driverBefore = game::driverSaid.size();
         std::vector<std::uint64_t> party;
         here = {300, 300, 20};
         until(S::DrivingToPickup);
@@ -2053,21 +2269,69 @@ int main() {
         for (auto a : party) standing += !peds[a].seated;
         assert(pedBlips == standing);
         if (mission::stage() != S::Driving) until(S::Boarding);  // (the rain frame above may have gone past it)
+        const int asksBefore = game::storyAsks, phonesBefore = game::phonesOut;
+        const bool planned = !spawnFails && truthy("Debug") && waitedFor < 4;  // these begin at a quarter of the way
+        talkplan::tuning = planned ? quarter : always;
+        const auto sharing = [&] { frame(1); return static_cast<int>(shows("share 1 story: party scene")); };  // the debug window
+        const auto sharedAtPickup = sharing();
         until(S::Driving);
         frame(100);
-        frame(2100);  // the longest pause before a hello
+        for (int i = 0; i < 40; i++) frame(100);  // the longest pause before a hello, and its end
         for (const auto& b : game::worldBags) assert(!std::count(party.begin(), party.end(), b.second.ped));  // none in the car
         assert(game::worldDoors[7].locked);  // locked again now that everyone is in
         gatesOpened += game::worldDoors[7].asked == "ub";
         assert(game::worldDoors[7].asked.empty() || game::worldDoors[7].asked == "ub");
-        {  // each passenger: a 60% chance of one generic hello; nobody speaks with no peds made (virtual passengers)
-            const auto said = [&](std::uint32_t context) {
-                return static_cast<int>(std::count(game::spokenContexts.begin() + spokenBefore, game::spokenContexts.end(), context));
+        {  // each passenger: an 80% chance of one hello; nobody speaks with no peds made (virtual passengers)
+            const auto said = [&] {
+                std::set<std::uint64_t> who;
+                for (std::size_t i = spokenBefore; i < game::remarksSaid.size(); i++) {
+                    const std::string name = game::remarkName(game::remarksSaid[i].line);
+                    assert(name == "greet_friendly" || name == (game::testCharacter == "Lucia" ? "greet_friendly_female" : "greet_friendly_male"));
+                    assert(who.insert(game::remarksSaid[i].ped).second);
+                    remarksHeard[name]++;
+                }
+                return static_cast<int>(who.size());
             };
-            const int hellos = said(0x9C023ECA);
+            const int hellos = said();
+            assert(game::driverSaid.size() - driverBefore == (party.empty() ? 0u : 1u));  // the driver's own, to one of them
+            if (!party.empty()) {
+                const auto& d = game::driverSaid.back();
+                assert(std::count(party.begin(), party.end(), d.to) && game::fits(remarks::driverHellos(), d.line));
+                for (std::size_t i = spokenBefore; i < game::remarksSaid.size(); i++) assert(game::remarksSaid[i].at >= d.at + 1500);  // theirs after it
+            }
             assert(hellos <= (spawnFails ? 0 : static_cast<int>(party.size())));
-            frame(3000);
-            assert(said(0x9C023ECA) == hellos);  // once each at most
+            for (int i = 0; i < 30; i++) frame(100);
+            assert(said() == hellos);  // once each at most
+            for (int i = 0; i < 5; i++) frame(100);
+            if (planned && !party.empty()) {
+                assert(game::storyAsks == asksBefore && game::phonesOut == phonesBefore && shows("at 25% of the way, now 0%"));
+                const game::Position start = here, end = stopOf(to);
+                const auto along = [&](float part) {
+                    here = {start.x + (end.x - start.x) * part, start.y + (end.y - start.y) * part, start.z + (end.z - start.z) * part};
+                    for (int i = 0; i < 20; i++) frame(100);
+                };
+                along(0.2f);
+                assert(game::storyAsks == asksBefore && game::phonesOut == phonesBefore && shows("now 20%"));
+                along(0.3f);
+                assert(shows("begun at 30% of the way"));
+                here = start;
+                for (int i = 0; i < 5; i++) frame(100);
+                waitedFor++;
+            }
+            const bool several = !spawnFails && party.size() >= 2;  // two or more: always a story, right away; alone: never
+            const bool alone = !spawnFails && party.size() == 1;  // a phone call
+            for (int i = 0; i < 60 && alone && game::phonesOut == phonesBefore; i++) frame(100);  // (it may ring first)
+            assert(game::phonesOut == phonesBefore + alone && game::phones.size() == (alone ? 1u : 0u));
+            if (several) assert(game::storyAsks > asksBefore);
+            if (!several && !alone) assert(game::storyAsks == asksBefore);
+            called += alone;
+            const auto told = sharing();
+            assert(sharedAtPickup == told);  // known before they are in the car
+            assert(told == (several && truthy("Debug") ? 1 : 0));  // on screen with Debug=1 only
+            assert(!told || (shows("CONVERSATION") && shows("Ryder 1 tells") && shows("Ryder 2 answers") && shows("line ")));
+            for (auto n = notes.begin() + notesBefore; n != notes.end(); ++n) assert(n->find("Ryders share") == std::string::npos);  // no message
+            (told ? talksShown : talksQuiet) += several;
+            talks += several;
             ridesSeen++, passengersSeen += spawnFails ? 0 : static_cast<int>(party.size()), hellosHeard += hellos;
         }
         assert(shows("Drive to the drop off") || shows(" mi"));
@@ -2147,7 +2411,26 @@ int main() {
         now += 20000;
         if (makeDump) { dump = true; frame(100); dump = false; }
         const int completes = completeSounds;
-        const std::size_t spokenAtDropOff = game::spokenContexts.size();
+        static int crashes = 0;  // (on a few rides: the points it costs would end in a suspension)
+        bool crashed = false;
+        if (!spawnFails && crashes < 3) {  // a crash: everyone aboard, each once
+            crashes++;
+            for (int i = 0; i < 40; i++) frame(100);
+            const std::size_t from = game::remarksSaid.size(), driverFrom = game::driverSaid.size();
+            ridescore::collision(now, 6000);
+            for (int i = 0; i < 60; i++) frame(100);
+            crashed = true;
+            assert(game::driverSaid.size() == driverFrom + 1 && game::fits(remarks::driverAfterCrash(), game::driverSaid.back().line));
+            for (std::size_t i = from; i < game::remarksSaid.size(); i++) assert(game::driverSaid.back().at >= game::remarksSaid[i].at + 1500);
+            std::set<std::uint64_t> who;
+            for (std::size_t i = from; i < game::remarksSaid.size(); i++) {
+                const std::string name = game::remarkName(game::remarksSaid[i].line);
+                assert(name == "incoming_reaction" || name == "generic_frightened" || name == "generic_frightened_high");
+                who.insert(game::remarksSaid[i].ped);
+            }
+            assert(who.size() == party.size() && game::remarksSaid.size() == from + party.size());
+        }
+        const std::size_t spokenAtDropOff = game::remarksSaid.size();
         assert(!game::lights.on && !game::lights.held);  // the pickup's hazards went off as the ryde began
         const int hazardsBefore = game::hazardsOn;
         here = stopOf(to);
@@ -2167,6 +2450,9 @@ int main() {
         assert(!game::lights.on);  // jumped here: too fast
         for (int i = 0; i < 4; i++) here.x -= 0.4f, frame(100);  // 4 m/s, about 9 mph: on while still rolling
         assert(mission::stage() == S::StoppingAtDestination && game::lights.on);
+        until(S::Leaving);
+        frame(1);
+        assert(game::phones.empty());  // put away before they get out
         until(S::Standby);
         assert(game::lights.on);  // everyone out: on for 4 s more
         assert(game::hazardsOn == hazardsBefore + 1);  // on once at the drop-off
@@ -2185,12 +2471,36 @@ int main() {
         if (records::current().terminated) return;  // the shift ends here (tested where it is called)
         frame(100);
         assert(game::lights.on);
-        frame(2100);  // a goodbye due after the ride is paid is still said
+        for (int i = 0; i < 21; i++) frame(100);  // a goodbye due after the ride is paid is still said
         assert(game::lights.on);  // 2.2 s after the last one is out; off at 4 s, checked after the first ride
-        {  // each passenger: a 60% chance of one goodbye as they open the door
-            const auto byes = static_cast<int>(std::count(game::spokenContexts.begin() + spokenAtDropOff, game::spokenContexts.end(), 0x9AE2B3FCu));
+        {  // each passenger: an 80% chance of one goodbye as they open the door
+            const auto byes = static_cast<int>(game::remarksSaid.size() - spokenAtDropOff);
+            const auto fitting = remarks::goodbyes(records::current().recent.back().stars);
+            for (std::size_t i = spokenAtDropOff; i < game::remarksSaid.size(); i++) {
+                const std::string name = game::remarkName(game::remarksSaid[i].line);
+                assert(std::count(fitting.begin(), fitting.end(), name) == 1);
+                remarksHeard[name]++;
+            }
             assert(byes <= (spawnFails ? 0 : static_cast<int>(party.size())));
             byesHeard += byes;
+            const int given = records::current().recent.back().stars;
+            const bool good = given != 3 && !party.empty();
+            driverByes += good;
+            // The driver's own comes after theirs, up to 4 s after the last one is out: looked at as the next ride begins.
+            driverCheck = [&, good, given, crashed, party, driverBefore, ended = now] {
+                const auto end = std::find_if(game::driverSaid.begin(), game::driverSaid.end(), [&](const auto& d) {
+                    return d.at > ended && game::fits(remarks::driverHellos(), d.line);
+                });
+                const auto count = static_cast<std::size_t>(end - game::driverSaid.begin()) - driverBefore;  // (not those of rides after this one)
+                const auto words = static_cast<std::size_t>(std::count_if(game::driverSaid.begin() + static_cast<std::ptrdiff_t>(driverBefore), end,
+                                                                          [](const auto& d) { return game::fits(remarks::driverAfterCrash(), d.line); }));
+                assert(words >= static_cast<std::size_t>(crashed));
+                assert(count == (party.empty() ? 0u : 1u) + good + words && !game::driverOver);
+                if (!good) return;
+                const auto& d = *(end - 1);
+                assert(std::count(party.begin(), party.end(), d.to));
+                assert(game::fits(remarks::driverGoodbyes(given, true), d.line));
+            };
         }
         // Everyone who got out headed for the same spot at the destination.
         if (!party.empty()) {
@@ -2454,6 +2764,7 @@ int main() {
     until(S::DrivingToPickup);
     driving = false;
     frame(100);
+    frame(300);  // (one headline fades into the next)
     assert(shows("Return to your vehicle"));
     now += 30001;
     frame(100);
@@ -2488,6 +2799,7 @@ int main() {
         press(I::MissionKey);
         game::scenariosStick = true, ride(false), game::scenariosStick = false;  // one that won't end is stopped
         assert(game::tasksStopped > 0);
+        assert(game::thingsHidden > 0 && game::thingsRemoved == game::thingsHidden && game::heldThings.empty());  // nothing left behind
         game::scenariosFail = true, ride(false), game::scenariosFail = false;    // never begins: they come all the same
         here = {300, 300, 20};
         until(S::DrivingToPickup);  // called off while they wait
@@ -2630,6 +2942,8 @@ int main() {
     frame(100);
     assert(!shows("<drop-off badge>") && !shows("Shift summary"));  // nothing among the panels
     assert(game::phoneHas("SHIFT SUMMARY") && game::phoneHas("earned this shift") && !game::phoneHas("Log On"));
+    assert(!game::phoneHas(hud::money(paidBuck + paidCash - paidBeforeSession)) && (game::phoneHas("$0") || game::phoneHas("$1") || game::phoneHas("$2")));  // counting up
+    frame(900);
     assert(game::phoneHas(hud::money(paidBuck + paidCash - paidBeforeSession)));  // this session's fares + tips
     assert(game::phoneHas("1") && game::phoneHas("Fares") && game::phoneHas("Tips"));
     assert(game::phoneHas("Your rating went up!") || game::phoneHas("Your rating slipped") || game::phoneHas("Rating held steady"));
@@ -3321,12 +3635,13 @@ int main() {
 
     {  // an old ungrouped ini moves to the grouped layout, keeping its values and dropping retired settings
         const std::string old = "MissionKey=K\r\nFarePerMile=25\r\nWaypointNative=0x43D5F41AED047FF0\r\nHideWhenPaused=0\r\n"
-                                "Navigation=Waypoint\r\nBlipStyle=0\r\nPassengerBlipStyle=0x1\r\ndebug=true\r\nSurgeMax=2.5\r\n";
+                                "Navigation=Waypoint\r\nRyderPhoneVolume=33\r\nBlipStyle=0\r\nPassengerBlipStyle=0x1\r\ndebug=true\r\nSurgeMax=2.5\r\n";
         const std::string up = config::upgraded(old);
         assert(up.find("[Fares]\r\n") != std::string::npos && up.find("[Debug]\r\n") != std::string::npos);
         assert(up.find("FarePerMile=25\r\n") != std::string::npos && up.find("MissionKey=K\r\n") != std::string::npos);
         assert(up.find("SurgeMax=2.5\r\n") != std::string::npos && up.find("Debug=true\r\n") != std::string::npos);
-        assert(up.find("SoundVolume=50\r\n") != std::string::npos);  // a setting the old file lacked: its default
+        assert(up.find("RyderPhoneVolume") == std::string::npos);
+        assert(up.find("\nSoundVolume=50\r\n") != std::string::npos);  // a setting the old file lacked: its default
         assert(up.find("WaypointNative") == std::string::npos && up.find("HideWhenPaused") == std::string::npos &&
                up.find("Blip") == std::string::npos);
         assert(up.find("Navigation") == std::string::npos);
@@ -3708,7 +4023,7 @@ int main() {
         ini = "[Screen]\r\n";
         assert(config::load().hudSize == 100 && ini.find("HudSize=100\r\n") != std::string::npos);
         ui::Panel p;
-        p.headline = "Searching";
+        p.headline.text = "Searching";
         const auto extent = [&](float scale) {  // the panel's top and height on the screen
             ui::setHudScale(scale);
             boxes.clear();
@@ -3719,6 +4034,66 @@ int main() {
         assert(std::fabs(whole.first - 24) < 0.01f && std::fabs(half.first - 24) < 0.01f && std::fabs(large.first - 24) < 0.01f);
         assert(std::fabs(half.second - whole.second / 2) < 0.01f && std::fabs(large.second - whole.second * 1.25f) < 0.01f);
         ui::setHudScale(1);
+    }
+    {  // the panels' animations: each ends where the still panel is, and what counts up isn't there before its turn
+        const auto has = [&](const std::string& t) { return std::find(drawn.begin(), drawn.end(), t) != drawn.end(); };
+        ui::RatingPanel r;
+        r.stars = 5, r.score = 92, r.tip = "$18", r.tipShare = "25%", r.tipPaidBy = "Cash", r.tipped = true;
+        r.review = "Lovely", r.tripDuration = "7:42";
+        const auto at = [&](std::uint64_t ms) { return drawn.clear(), r.ms = ms, ui::ratingPanel(r, 0); };
+        const float whole = at(ui::kSettled);
+        assert(has("92 points") && has("$18") && has("25%"));
+        assert(at(0) < 2 && !has("Ryde rating"));
+        float before = 0;
+        for (std::uint64_t ms = 0; ms <= 400; ms += 16) {  // opening: never smaller again
+            const float h = at(ms);
+            assert(h >= before && h <= whole);
+            before = h;
+        }
+        assert(at(1000) == whole && has("\"Lovely\"") && !has("92 points") && !has("$18"));  // the stars' turn
+        at(1950);  // the points are in, the tip not yet
+        assert(has("92 points") && !has("$18") && !has("Cash"));
+        at(3000);
+        assert(has("92 points") && has("$18") && has("Cash"));
+        r.tipped = false, r.tip = "None", r.tipNote = "too unhappy";  // no tip: nothing to wait for
+        at(1000);
+        assert(has("None") && has("too unhappy"));
+
+        now += 5000;
+        drawn.clear();
+        hud::View v;  // the driver panel: a fare that changes rolls, a new one doesn't; one headline gives way to the next
+        v.status = "Drive to the drop off", v.fare = 50, v.premium = 30;
+        const auto draw = [&](int ms) { now += static_cast<std::uint64_t>(ms), drawn.clear(), hud::draw(v); };
+        draw(0);
+        assert(has("$80") && has("Drive to the drop off"));
+        v.premium = 0, v.status = "Stop at the marker";
+        draw(16);
+        assert(has("$80") && has("Drive to the drop off"));
+        draw(100);
+        assert(!has("$80") && !has("$50"));
+        draw(200);
+        assert(has("Stop at the marker") && !has("Drive to the drop off"));
+        draw(400);
+        assert(has("$50"));
+        v.fare = -1;
+        draw(16);
+        v.fare = 120;
+        draw(16);
+        assert(has("$120"));
+        v.fare = 60;  // not drawn for a while: afresh
+        draw(5000);
+        assert(has("$60"));
+
+        ui::RequestPanel q;  // the countdown's pulse: only in the last five seconds, and it starts and ends at rest
+        const auto barHeight = [&](int seconds, float tick) {
+            boxes.clear(), q.seconds = seconds, q.tick = tick, ui::requestPanel(q, 0);
+            float most = 0;
+            for (const Box& b : boxes) if (std::fabs(b.y * 1080 + b.h * 540 - 24 - 40) < 0.01f) most = std::max(most, b.h * 1080);
+            return most;
+        };
+        assert(std::fabs(barHeight(6, 0.12f) - 4) < 0.01f && std::fabs(barHeight(5, 0.12f) - 6) < 0.01f);
+        assert(std::fabs(barHeight(5, 0) - 4) < 0.01f && std::fabs(barHeight(5, 0.7f) - 4) < 0.01f);
+        drawn.clear(), boxes.clear();
     }
     {  // the Settings page's steps (ryde_range.h)
         using ryderange::stepped;
@@ -3911,9 +4286,348 @@ int main() {
         game::pricesKnown = false;
     }
     {  // the hellos over all the rides: about 60 in 100 passengers
+        std::printf("  goodbyes by the driver: %d\n", driverByes);
+        for (const auto& [name, count] : remarksHeard) std::printf("  %s: %d\n", name.c_str(), count);
         std::printf("hellos: %d, goodbyes: %d of %d passengers in %d rides\n", hellosHeard, byesHeard, passengersSeen, ridesSeen);
-        assert(passengersSeen >= 10 && hellosHeard * 100 >= passengersSeen * 30 && hellosHeard * 100 <= passengersSeen * 90);
-        assert(byesHeard * 100 >= passengersSeen * 30 && byesHeard * 100 <= passengersSeen * 90);
+        std::printf("stories: on %d rides\n", talks);
+        std::printf("on screen %d, not %d\n", talksShown, talksQuiet);
+        std::printf("calls: on %d rides\n", called);
+        assert(waitedFor == 4 && called >= 3 && talks >= 3 && talksShown > 0);
+        assert(passengersSeen >= 10 && hellosHeard * 100 >= passengersSeen * 60 && hellosHeard < passengersSeen);
+        assert(byesHeard * 100 >= passengersSeen * 60 && byesHeard < passengersSeen);
+    }
+    {  // stories, on their own: every part in order, the two taking turns, never both at once
+        game::storyOnRide = false;
+        game::PedHandle one, two, three;
+        one.a = 900001, two.a = 900002, three.a = 900004;
+        for (const auto& h : {one, two, three}) peds[h.a].seated = true;
+        const auto run = [&](std::vector<game::PedHandle> aboard) {
+            game::storyLines.clear();
+            const std::string found = stories::begin(aboard);
+            for (int i = 0; i < 3000 && stories::telling(); i++) now += 100, stories::update();
+            assert(!stories::telling());
+            return found;
+        };
+        const auto heard = [&](const std::vector<std::string>& names) {  // these lines, one after the other, the two taking turns
+            const auto& l = game::storyLines;
+            assert(l.size() == names.size());
+            for (std::size_t i = 0; i < l.size(); i++) {
+                const bool answers = names[i].find("_respond_") != std::string::npos || names[i] == "listening_relaxed";
+                assert(l[i].line == stories::lineId(names[i].c_str()));
+                assert((l[i].ped == l[0].ped) == !answers && l[i].to == (answers ? l[0].ped : l[0].to) && (!answers || l[i].ped == l[0].to));
+                assert(!i || l[i].at >= l[i - 1].at + 3000);
+            }
+        };
+        const std::string party = "group_vc_party_scene", girls = "group_vc_hookup_girls";
+        const auto inTurns = [](const std::string& topic, int parts) {
+            std::vector<std::string> out;
+            for (int i = 1; i <= parts; i++)
+                out.push_back(topic + "_initiate_part" + std::to_string(i)), out.push_back(topic + "_respond_part" + std::to_string(i));
+            return out;
+        };
+        const auto everyone = game::storyVoice;
+        for (int i = 0; i < 10; i++) run({one, two}), heard(inTurns(party, 4)), run({one, two, three}), heard(inTurns(party, 4));
+        game::storyShy = true;  // refused at first: insisted on
+        run({one, two}), heard(inTurns(party, 4));
+        assert(game::storyLines[0].insisted);
+        game::storyShy = false;
+        const auto tells = [](const std::string& t) { return game::storyParts(t, "initiate", 4); };
+        const auto answers = [](const std::string& t) { return game::storyParts(t, "respond", 4); };
+        // One can tell both stories, the other only answer the second: never the one that would stay unanswered.
+        game::storyVoice = [&](std::uint64_t p) {
+            return p == one.a ? game::both(tells(party), tells(girls)) : p == two.a ? game::both(tells(party), answers(girls)) : tells(party);
+        };
+        for (int i = 0; i < 20; i++) {
+            assert(run({two, three, one}) == "Ryders share 1 story: hookup girls"), heard(inTurns(girls, 4));
+            assert(game::storyLines[0].ped == one.a && game::storyLines[1].ped == two.a);
+        }
+        // No story together: a remark and its answer, right away.
+        game::storyVoice = [&](std::uint64_t p) {
+            return p == one.a ? game::both(tells(party), {"listening_setup_relaxed"}) : std::vector<std::string>{"listening_relaxed"};
+        };
+        const std::uint64_t asked = now;
+        assert(run({one, two}) == "Ryders share no story: small talk instead"), heard({"listening_setup_relaxed", "listening_relaxed"});
+        assert(game::storyLines[0].at - asked < 1000);
+        {  // with chatter: a couple of rounds after it, one tells and the other only answers; no recording and no answer twice; never with a story
+            const auto random = rnd::engine();
+            const auto small = game::storyVoice;
+            const std::vector<std::string> answers6 = {"listening_relaxed", "listening_cool", "listening_bored", "listening_impressed", "generic_interested", "generic_no_idea"};
+            for (const bool pair : {true, false})
+                for (const int takes : {1, 3, 30}) {
+                    game::storyVoice = [&](std::uint64_t p) {
+                        return p == one.a && pair ? std::vector<std::string>{"listening_setup_relaxed"} : p == one.a ? tells(party) : answers6;
+                    };
+                    game::chatterTakes = takes;
+                    std::set<std::size_t> lengths;
+                    std::set<std::uint32_t> answered;
+                    for (int i = 0; i < 100; i++) {
+                        assert(run({one, two}) == "Ryders share no story: small talk instead");
+                        const auto& l = game::storyLines;
+                        std::set<int> said;
+                        std::set<std::uint32_t> replies;
+                        for (std::size_t k = 0; k < l.size(); k++) {
+                            assert(l[k].ped == (k % 2 ? two.a : one.a) && l[k].to == (k % 2 ? one.a : two.a));
+                            assert(!k || (l[k].at >= l[k - 1].at + 3000 && l[k].at <= l[k - 1].at + 3000 + 5000));
+                            assert((l[k].line == game::kChatter) == (k % 2 == 0 && (!pair || k >= 2)));
+                            if (l[k].line == game::kChatter) assert(l[k].take >= 1 && l[k].take <= takes && said.insert(l[k].take).second);
+                            if (k % 2) assert(replies.insert(l[k].line).second), answered.insert(l[k].line);
+                        }
+                        lengths.insert(said.size());
+                    }
+                    assert(takes < 30 || answered.size() == 6);
+                    assert(lengths == (takes == 1 ? std::set<std::size_t>{1} : takes == 3 ? std::set<std::size_t>{2, 3} : std::set<std::size_t>{2, 3, 4, 5}));
+                }
+            game::storyVoice = [&](std::uint64_t) { return std::vector<std::string>{"listening_bored"}; };  // one answer: again and again
+            run({one, two}), assert(game::storyLines.size() >= 4);
+            game::storyVoice = everyone;
+            run({one, two}), heard(inTurns(party, 4));
+            game::storyVoice = small;
+            game::chatterTakes = 0;
+            rnd::engine() = random;
+        }
+        game::storyVoice = [&](std::uint64_t) { return tells(party); };  // nobody can answer anything: silence
+        assert(run({one, two}) == "Ryders share no story and no small talk"), heard({});
+        game::storyVoice = everyone;
+        run({one}), heard({});
+        game::storyLines.clear();  // stopped, or one gets out: no more lines
+        for (const bool out : {false, true}) {
+            stories::begin({one, two});
+            while (game::storyLines.empty()) now += 100, stories::update();
+            if (out) peds[two.a].seated = false; else stories::stop();
+            for (int i = 0; i < 200; i++) now += 100, stories::update();
+            assert(game::storyLines.size() == 1 && !stories::telling());
+            game::storyLines.clear();
+        }
+        // A phone call: the teller's half alone, with pauses for the other end.
+        const auto usual = talkplan::tuning;
+        talkplan::tuning.generic = 0;
+        const auto call = [&](int stopAfter, std::uint64_t left = 3600000) {
+            game::storyLines.clear();
+            game::callSounds.clear(), game::callEnds = 0, game::wallas.clear();
+            calls::begin(one, left);
+            for (int i = 0; i < 3000 && calls::on(); i++) {
+                peds[one.a].at.x += 2;  // driving
+                now += 100, calls::update();
+                assert(game::phoneAt.x == peds[one.a].at.x);
+                if (stopAfter && static_cast<int>(game::storyLines.size()) == stopAfter) calls::wrapUp();
+            }
+            assert(!calls::on() && game::phones.empty() && !game::ringing);
+            peds[one.a].at.x += 2, now += 100, calls::update(), assert(game::phoneAt.x == peds[one.a].at.x);  // the beep too
+            assert(game::callEnds == !game::storyLines.empty());  // one beep, if there was a call
+        };
+        const auto said = [&](const std::vector<std::string>& names) {
+            assert(game::storyLines.size() == names.size());
+            for (std::size_t i = 0; i < names.size(); i++) {
+                const auto& l = game::storyLines[i];
+                assert(l.ped == one.a && l.line == stories::lineId(names[i].c_str()));
+                assert(!i || l.at >= game::storyLines[i - 1].at + 3000 + 1000);
+                assert(!i || l.at <= game::storyLines[i - 1].at + 3000 + 15500);
+            }
+        };
+        game::storyVoice = [&](std::uint64_t) { return game::both(game::both(tells(party), answers(girls)), {"whats_up", "goodbye_response"}); };
+        call(0), said(game::both(game::both({"whats_up"}, tells(party)), {"goodbye_response"}));
+        assert(calls::now() == "over, 6 of 6 lines");
+        {  // they ring or are dialed; on a shorter drive fewer lines, and it still ends in time
+            using V = std::vector<game::Sound>;
+            const V dials{game::Sound::CallDial, game::Sound::CallRingback};
+            const auto rang = [] { return game::callSounds.size() == 1 && game::callSounds[0] >= game::Sound::Ringtone; };
+            talkplan::tuning.incoming = 100, call(0), assert(rang());
+            std::set<game::Sound> tones;  // all of them, and never one twice in a row
+            for (int i = 0; i < 300; i++) {
+                const auto last = game::ringsNow;
+                call(0), assert(rang() && game::ringsNow != last), tones.insert(game::ringsNow);
+            }
+            assert(tones.size() == game::kRingtones);
+            talkplan::tuning.incoming = 0, call(0), assert(game::callSounds == dials);
+            talkplan::tuning.incoming = 50;
+            int in = 0, row = 0;
+            for (int i = 0; i < 400; i++) {
+                call(0), assert(rang() || game::callSounds == dials);
+                in += rang(), row = rang() ? 0 : row + 1;
+                assert(row <= 2);
+            }
+            assert(in > 190 && in < 270);
+            std::size_t before = 0;
+            for (const std::uint64_t left : {1000, 55000, 80000, 150000}) {
+                std::size_t most = 0;
+                for (int i = 0; i < 40; i++) {
+                    const std::uint64_t from = now;
+                    call(0, left);
+                    assert(left == 1000 ? game::storyLines.size() == 3 : now - from <= left + 5000);
+                    assert(game::storyLines.back().line == stories::lineId("goodbye_response"));
+                    most = std::max(most, game::storyLines.size());
+                }
+                assert(most >= before);
+                before = most;
+            }
+            assert(before == 6);
+            game::phonesLookable = false, call(0), assert(game::storyLines.size() == 6), game::phonesLookable = true;
+            game::phonesRaise = false, call(0), assert(game::storyLines.size() == 6), game::phonesRaise = true;
+            for (const int ms : {100, 1500, 3000, 5000}) {  // there before it began: the phone away, and quiet
+                calls::begin(one, 3600000);
+                for (int t = 0; t < ms; t += 100) now += 100, calls::update();
+                calls::wrapUp(), now += 100, calls::update(), now += 5000, calls::update(), calls::stop();
+                assert(!calls::on() && game::phones.empty() && !game::ringing);
+            }
+        }
+        call(2), said({"whats_up", party + "_initiate_part1"});  // nearly there: that was the last line
+        game::storyShy = true;
+        call(0), assert(game::storyLines.size() == 6 && game::storyLines[0].insisted);
+        game::storyShy = false;
+        game::phonesWork = false;  // no phone comes out: the call goes on, on speaker
+            for (int i = 0; i < 10; i++) {
+                call(0), assert(game::storyLines.size() == 6 && calls::now().find("over") == 0 && game::phones.empty());
+                assert(game::phonesLoaded == 0 && !game::ringing);
+            }
+        game::phonesWork = true;
+        game::phonesRefused = 1, call(0), assert(game::storyLines.size() == 6 && game::phonesRefused == 0);  // asked for again
+        game::phoneLoadMs = 1000000, call(0), assert(game::storyLines.size() == 6), game::phoneLoadMs = 300;  // never loaded: tried all the same
+        assert(game::phonesLoaded == 0);
+        game::storyVoice = [&](std::uint64_t) { return std::vector<std::string>{"whats_up", "listening_setup_relaxed", "listening_impressed"}; };
+        for (int i = 0; i < 20; i++) {  // no story: a generic one all the same; two lines take turns
+            call(0);
+            assert(game::storyLines.size() >= 4 && game::storyLines.size() <= 9 && calls::now().find("lines") != std::string::npos);
+            for (std::size_t k = 2; k < game::storyLines.size(); k++) assert(game::storyLines[k].line != game::storyLines[k - 1].line);
+        }
+        {  // chatter: several in a call, never one recording twice, however many the voice has
+            const auto before = game::storyVoice;
+            const auto random = rnd::engine();  // the tests below count on their random numbers
+            for (const bool others : {true, false})
+                for (const int takes : {1, 3, 6, 30}) {
+                    if (others) game::storyVoice = before;
+                    else game::storyVoice = [](std::uint64_t) { return std::vector<std::string>{"whats_up", "goodbye_response"}; };
+                    game::chatterTakes = takes;
+                    std::set<int> all;
+                    int most = 0;
+                    for (int i = 0; i < 150; i++) {
+                        call(0);
+                        std::set<int> heardTakes;
+                        int n = 0;
+                        for (const auto& l : game::storyLines)
+                            if (l.line == game::kChatter) assert(l.take >= 1 && l.take <= takes), heardTakes.insert(l.take), all.insert(l.take), n++;
+                        assert(static_cast<int>(heardTakes.size()) == n);
+                        most = std::max(most, n);
+                        assert(others || (n >= std::min(3, takes) && game::storyLines.size() == static_cast<std::size_t>(n) + 2));
+                        assert(game::storyLines.back().line != stories::lineId("whats_up"));
+                    }
+                    assert(most >= std::min(3, takes) && static_cast<int>(all.size()) >= std::min(takes, 6));
+                }
+            game::chatterTakes = 0;
+            game::storyVoice = before;
+            rnd::engine() = random;
+        }
+        game::storyVoice = [&](std::uint64_t) { return std::vector<std::string>{"whats_up"}; };  // nothing to go on with
+        call(0), said({});
+        {  // the voice loses its stories while the call begins: the one it still has, else small talk; a story cut short ends there
+            const std::vector<std::string> small = {"whats_up", "goodbye_response", "listening_setup_relaxed", "listening_impressed"};
+            std::size_t after = 1;
+            bool girlsStay = true;
+            game::storyVoice = [&](std::uint64_t) {
+                if (game::storyLines.size() < after) return game::both(small, game::both(tells(party), girlsStay ? tells(girls) : tells(party)));
+                return girlsStay ? game::both(small, tells(girls)) : small;
+            };
+            for (int i = 0; i < 6; i++) call(0), said(game::both(game::both({"whats_up"}, tells(girls)), {"goodbye_response"}));
+            girlsStay = false;
+            call(0);
+            assert(game::storyLines.size() >= 5 && game::storyLines.size() <= 10 && game::storyLines.back().line == stories::lineId("goodbye_response"));
+            after = 3;
+            call(0);  // (no pause twice over)
+            assert(game::storyLines.size() == 4 && game::storyLines[3].line == stories::lineId("goodbye_response"));
+        }
+        {  // generic calls: as often as stories, none of the lines twice, either goodbye
+            talkplan::tuning.generic = 50;
+            const std::vector<std::string> small = {"chat_segue", "phone_mutter_amused", "phone_mutter_bored", "listening_setup_relaxed", "listening_setup_mean",
+                                                    "listening_mean", "listening_impressed", "listening_couple_no", "listening_cool"};
+            game::storyVoice = [&](std::uint64_t) { return game::both(game::both(small, {"whats_up", "goodbye_response", "goodbye_start", "listening_setup_hurried_loco"}), tells(party)); };
+            int generic = 0;
+            std::set<std::size_t> lengths;
+            std::set<std::uint32_t> byes, used;
+            for (int i = 0; i < 400; i++) {
+                call(0);
+                const auto& l = game::storyLines;
+                assert(l.front().line == stories::lineId("whats_up"));
+                if (l[1].line == stories::lineId((party + "_initiate_part1").c_str())) continue;
+                generic++, lengths.insert(l.size() - 2), byes.insert(l.back().line);
+                std::set<std::uint32_t> here;
+                for (std::size_t k = 1; k + 1 < l.size(); k++) assert(here.insert(l[k].line).second), used.insert(l[k].line);
+                for (std::size_t k = 1; k < l.size(); k++) assert(l[k].at >= l[k - 1].at + 4000 && l[k].at <= l[k - 1].at + 18500);
+            }
+            {  // the other end: one voice a call, no phrase twice before all are said, only while the Ryder is silent, most of the pause
+                std::set<int> voices, phrases;
+                std::uint64_t spoken = 0, silent = 0, answered = 0, longest = 0, answers = 0, pauses = 0;
+                int last = -1;
+                for (int i = 0; i < 60; i++) {
+                    call(0);
+                    const auto& w = game::wallas;
+                    assert(!w.empty());
+                    const int voice = walla::kPhrase[w[0].first].voice;
+                    assert(voice != last);
+                    last = voice, voices.insert(voice);
+                    std::map<int, int> times;
+                    for (std::size_t k = 0; k < w.size(); k++) {
+                        const auto& p = walla::kPhrase[w[k].first];
+                        const std::uint64_t from = w[k].second, to = from + static_cast<std::uint64_t>(p.ms);
+                        assert(p.voice == voice && ++times[w[k].first] <= 2);
+                        assert(k + 1 == w.size() || to + 250 <= w[k + 1].second);
+                        for (const auto& l : game::storyLines) assert(to <= l.at || from >= l.at + 3000);
+                        phrases.insert(w[k].first), spoken += to - from;
+                    }
+                    for (const auto& l : game::storyLines) {  // how long the Ryder takes to answer the last phrase
+                        std::uint64_t end = 0;
+                        for (const auto& [phrase, from] : w) if (from < l.at) end = from + static_cast<std::uint64_t>(walla::kPhrase[phrase].ms);
+                        if (end) answered += l.at - end, answers++, longest = std::max(longest, l.at - end);
+                    }
+                    pauses += game::storyLines.size() - 1;
+                    for (std::size_t k = 1; k < game::storyLines.size(); k++) silent += game::storyLines[k].at - game::storyLines[k - 1].at - 3000;
+                }
+                std::printf("the other end speaks %d%% of the pauses\n", static_cast<int>(spoken * 100 / silent));
+                std::printf("the pauses last %d ms\n", static_cast<int>(silent / std::max<std::uint64_t>(1, pauses)));
+                std::printf("answered after %d ms, %d at most\n", static_cast<int>(answered / answers), static_cast<int>(longest));
+                assert(longest <= 900);
+                assert(voices.size() == static_cast<std::size_t>(walla::kVoices) && phrases.size() == static_cast<std::size_t>(walla::kPhrases));
+                assert(spoken * 100 > silent * 55);
+            }
+            assert(generic > 160 && generic < 240 && lengths == (std::set<std::size_t>{3, 4, 5, 6, 7, 8}) && used.size() == small.size());
+            assert(!used.count(stories::lineId("listening_setup_hurried_loco")));
+            assert(byes == (std::set<std::uint32_t>{stories::lineId("goodbye_response"), stories::lineId("goodbye_start")}));
+            game::storyVoice = [&](std::uint64_t) { return game::both({"whats_up", "goodbye_start"}, tells(party)); };  // stories only
+            for (int i = 0; i < 20; i++) call(0), assert(game::storyLines.size() == 6 && game::storyLines.back().line == stories::lineId("goodbye_start"));
+            talkplan::tuning.generic = 0;
+        }
+        game::storyVoice = everyone;
+        // Never the one told last while there is another, in a call or between two.
+        peds[two.a].seated = true;
+        game::storyVoice = [&](std::uint64_t) { return game::both(game::both(tells(party), answers(party)), game::both(tells(girls), answers(girls))); };
+        std::uint32_t before = 0;
+        for (int i = 0; i < 20; i++) {
+            if (i % 3) call(0); else run({one, two});
+            const std::uint32_t first = game::storyLines.at(0).line;
+            assert(first != before);
+            before = first;
+        }
+        talkplan::tuning = usual;
+        game::storyVoice = everyone;
+        for (const auto& h : {one, two, three}) peds.erase(h.a);
+        game::storyOnRide = true;
+    }
+    {  // key messages kept from the game while typing (key_guard.h)
+        KeyGuard g;
+        assert(!g.active(1000) && !g.down('W', false, 1000));  // W goes down before the box opens: the game's
+        g.keepAll(1100);
+        assert(g.active(1100) && g.character(1100));
+        assert(!g.down('W', true, 1110) && !g.up('W'));  // so are its repeats and its release
+        assert(g.down('M', false, 1200) && g.down('M', true, 1210) && g.up('M', false) && g.up('M') && !g.up('M'));
+        // Esc closes the box: its message may come after we saw the key, and it may be held for long.
+        assert(g.down(27, false, 1300));
+        g.keep(27, 5000);
+        assert(g.active(5000) && !g.character(5000) && g.down(27, true, 5000) && g.up(27));
+        assert(!g.down('M', false, 5000));                             // the other keys are the game's again
+        assert(g.down(27, false, 5499) && !g.down(27, false, 5500));  // and that one soon after
+        assert(!g.active(5500) && !g.down(0, false, 0) && !g.down(300, false, 0));
+        g.keepAll(6000);
+        assert(g.down('M', false, 6000));
+        g.lostFocus();
+        assert(!g.up('M'));
     }
     {  // the game's phone moving under the open app (phone_focus.h)
         PhoneFocusHold h;
@@ -3931,5 +4645,370 @@ int main() {
     }
     std::printf("charge lists with the surge after another add-on: %d\n", surgeLast);
     assert(surgeLast > 1);
+    {  // remarks: what jolts and goodbyes sound like
+        using remarks::Jolt;
+        assert(remarks::goodbyes(5) == remarks::goodbyes(4) && remarks::goodbyes(3) != remarks::goodbyes(4) && remarks::goodbyes(2) == remarks::goodbyes(1));
+        game::storyOnRide = false;
+        mod::start();
+        const game::PedHandle one{900001, 0}, two{900002, 0};
+        peds[one.a] = {}, peds[two.a] = {};
+        peds[one.a].seated = peds[two.a].seated = true;
+        const auto run = [&](int ms) { for (int i = 0; i < ms; i += 50) now += 50, remarks::update(); };
+        const auto names = [&](Jolt j) { return remarks::toJolt(j); };
+        const auto in = [&](std::uint32_t line, Jolt j) { const auto n = names(j); return std::count(n.begin(), n.end(), game::remarkName(line)) == 1; };
+        auto& said = game::remarksSaid;
+        run(20000);  // a goodbye left over from the last ryde
+        std::set<std::uint32_t> variety[2];
+        for (int i = 0; i < 60; i++)
+            for (const Jolt j : {Jolt::Bump, Jolt::Crash}) {
+                said.clear();
+                remarks::react({one, two}, j);
+                run(7000);
+                assert(said.size() == 2 && said[0].ped != said[1].ped && in(said[0].line, j) && in(said[1].line, j) && !remarks::reacting() && !remarks::any());
+                for (const auto& r : said) variety[j == Jolt::Crash].insert(r.line);
+            }
+        assert(variety[0].size() == 4 && variety[1].size() == 3);
+        said.clear(), game::hushes.clear();  // a bump that turns out a crash: only the crash
+        remarks::react({one}, Jolt::Bump), run(100), remarks::react({one}, Jolt::Crash), run(100), remarks::react({one}, Jolt::Bump), run(1000);
+        assert(said.size() == 1 && in(said[0].line, Jolt::Crash) && game::hushes.empty());
+        remarks::react({one}, Jolt::Bump), run(900);  // the next one breaks off the line being said
+        assert(said.size() == 2 && in(said[1].line, Jolt::Bump) && game::hushes.size() == 1);
+        run(5000), said.clear();
+        game::remarksShy = true, remarks::react({one}, Jolt::Bump), run(3000), game::remarksShy = false;
+        assert(said.size() == 1 && said[0].insisted);
+        run(3000), said.clear();
+        game::remarkVoice = [](std::uint64_t) { return std::vector<std::string>{"generic_shocked"}; };  // only one of them in the voice
+        for (int i = 0; i < 10; i++) remarks::react({one}, Jolt::Bump), run(4000);
+        assert(said.size() == 10 && !remarks::any());
+        remarks::react({one}, Jolt::Crash), remarks::say(two, remarks::hellos("Lucia"), 0, "hello"), run(8000);  // none of them
+        assert(said.size() == 10 && !remarks::any());
+        game::remarkVoice = [](std::uint64_t) { return game::kRemarks; };
+        remarks::react({one}, Jolt::Crash), remarks::say(one, remarks::goodbyes(1), 0, "goodbye"), run(9000);  // the goodbye after it
+        assert(said.size() == 12 && in(said[10].line, Jolt::Crash) && said[11].at >= said[10].at + 1500);
+        remarks::react({one}, Jolt::Crash), remarks::forget(), run(3000);
+        assert(said.size() == 12 && !remarks::reacting());
+        {  // the driver: a line not in their voice gives way to the other, and none is no trouble
+            assert(remarks::lineOf("#1EDC3A76") == 0x1EDC3A76u && remarks::lineOf("generic_greet") == 0x9C023ECAu);
+            const auto before = game::driverSaid.size();
+            game::driverMute = {remarks::lineOf("greet_response"), remarks::lineOf("#030686CD")};
+            for (int i = 0; i < 10; i++) remarks::driverSays(one, remarks::driverHellos(), 0, "hello"), run(5000);
+            assert(game::driverSaid.size() == before + 10 && game::driverSaid.back().line == remarks::lineOf("greet_friendly"));
+            game::driverMute.insert(remarks::lineOf("greet_friendly"));
+            remarks::driverSays(one, remarks::driverHellos(), 0, "hello"), run(9000)  /* three lines, each asked twice */;
+            assert(game::driverSaid.size() == before + 10 && !remarks::any());
+            game::driverChecks = true, game::driverMute.erase(remarks::lineOf("greet_friendly"));  // from here on only those they have
+            for (int i = 0; i < 10; i++) remarks::driverSays(one, remarks::driverHellos(), 0, "hello"), run(2000);
+            assert(game::driverSaid.size() == before + 20);
+            game::driverMute.clear();
+            std::set<std::uint32_t> words;
+            for (int i = 0; i < 80; i++) {  // after a crash and a second one at once: one word, after everyone's own
+                said.clear();
+                const auto from = game::driverSaid.size();
+                remarks::react({one, two}, Jolt::Crash), run(600), remarks::react({one, two}, Jolt::Crash), run(1700);
+                assert(remarks::reacting());
+                run(6000);
+                assert(game::driverSaid.size() == from + 1 && !remarks::reacting() && !remarks::any() && !game::driverOver);
+                for (const auto& r : said) assert(game::driverSaid.back().at >= r.at + (r.at > said[1].at ? 1500 : 0));
+                words.insert(game::driverSaid.back().line);
+            }
+            assert(words.size() == 6 && remarks::driverGoodbyes(3, true).empty() && remarks::driverGoodbyes(1, false).size() == 1);
+            const auto from = game::driverSaid.size();
+            remarks::react({one}, Jolt::Bump), run(5000);
+            assert(game::driverSaid.size() == from);  // not after a bump
+            said.resize(12);
+        }
+        {
+        }
+        const auto oldVoice = game::storyVoice;  // a story: broken off, then on with the next line
+        game::storyVoice = [](std::uint64_t) { return game::both(game::storyParts("group_vc_party_scene", "initiate", 4), game::storyParts("group_vc_party_scene", "respond", 4)); };
+        game::storyLines.clear(), game::phones.clear();
+        stories::begin({one, two});
+        bool jolted = false;
+        std::uint64_t joltAt = 0;
+        for (int i = 0; i < 1200 && stories::telling(); i++) {
+            now += 50;
+            stories::update(remarks::reacting());
+            if (!jolted && game::storyLines.size() == 3 && now - game::storyLines[2].at > 1000)
+                jolted = true, joltAt = now, stories::interrupt(), remarks::react({one, two}, Jolt::Crash);
+            remarks::update();
+        }
+        assert(jolted && !stories::telling() && game::storyLines.size() == 8 && said.size() == 14);
+        assert(game::storyLines[3].at > std::max(said[12].at, said[13].at) + 1500 && game::storyLines[3].at < joltAt + 6500);
+        for (std::size_t i = 0; i < 8; i++)
+            assert(game::storyLines[i].line == stories::lineId(((i % 2 ? "group_vc_party_scene_respond_part" : "group_vc_party_scene_initiate_part") + std::to_string(i / 2 + 1)).c_str()));
+        // A phone call: the same, and the phone stays at the ear.
+        game::storyVoice = [](std::uint64_t) { return game::both(game::storyParts("group_vc_party_scene", "initiate", 4), {"whats_up", "goodbye_response"}); };
+        game::storyLines.clear(), said.clear();
+        calls::begin(one, 200000, calls::Way::Out);
+        joltAt = 0;
+        for (int i = 0; i < 4000 && calls::on(); i++) {
+            now += 50;
+            calls::update(remarks::reacting());
+            if (!joltAt && game::storyLines.size() == 2 && now - game::storyLines[1].at > 1000)
+                joltAt = now, calls::interrupt(), remarks::react({one}, Jolt::Bump);
+            if (joltAt && said.empty()) assert(game::phones.count(one.a));
+            remarks::update();
+        }
+        assert(joltAt && !calls::on() && said.size() == 1 && game::storyLines.size() == 6 && game::phones.empty());
+        assert(game::storyLines[2].at >= said[0].at + 1500 && game::storyLines[2].line == stories::lineId("group_vc_party_scene_initiate_part2"));
+        game::storyVoice = oldVoice, game::storyLines.clear();
+
+        ridescore::start();  // what counts as a new one
+        const auto felt = [] { return std::make_pair(ridescore::score().felt[0], ridescore::score().felt[1]); };
+        std::uint64_t t = 1000000;
+        const auto smooth = [&](int ms) { for (int i = 0; i < ms; i += 50) ridescore::sample(t += 50, 0, 0, 1, 15), ridescore::collision(t, 0); };
+        smooth(2000);
+        ridescore::collision(t, 100), smooth(2000);
+        assert(felt() == std::make_pair(0, 0));  // a scrape is nothing
+        ridescore::collision(t, 1000), ridescore::collision(t + 50, 2000), smooth(2000);
+        assert(felt() == std::make_pair(1, 0));
+        ridescore::collision(t, 1000), ridescore::collision(t + 50, 30000), smooth(3000);
+        assert(felt() == std::make_pair(2, 1));
+        for (int i = 0; i < 6; i++) ridescore::sample(t += 50, 0, 0, 1.8f + 0.15f * static_cast<float>(i), 15);  // a landing, harder and harder
+        smooth(3000);
+        assert(felt() == std::make_pair(3, 1));
+        for (int i = 0; i < 20; i++) ridescore::sample(t += 50, 0.8f, 0, 1, 15);  // hard cornering is no bump
+        smooth(3000);
+        assert(felt() == std::make_pair(3, 1));
+        for (int i = 0; i < 40; i++) ridescore::sample(t += 50, 0, 0, 1, 0);
+        ridescore::collision(t, 30000), smooth(2000);
+        assert(felt() == std::make_pair(3, 1));  // hit while stopped: the score lets it go
+        ridescore::stop();
+        peds.erase(one.a), peds.erase(two.a);
+        game::storyOnRide = true;
+    }
+    {  // the Force settings: how many Ryders, and what they do, with chances of 0
+        talkplan::tuning = talkplan::Tuning{};
+        talkplan::tuning.storyChance = talkplan::tuning.callChance = 0;
+        enterWorks = true, spawnFails = false;
+        enum class Talk { None, Story, In, Out };
+        const auto trip = [&](const std::string& force, int ryders, std::initializer_list<Talk> expected) {
+            std::set<int> seen;
+            for (int turn = 0; turn < 12; turn++) {
+                game::storyLines.clear(), game::callSounds.clear(), game::phones.clear(), game::ringing = false;
+                ini = "[Debug]\r\nDebug=1\r\n" + force;
+                mod::start();
+                press(I::MissionKey);
+                here = {300, 300, 20};
+                const std::uint64_t first = nextPed;
+                until(S::DrivingToPickup);
+                frame(100);
+                here = stopOf(named(false));
+                until(S::Driving);
+                for (int i = 0; i < 38; i++) frame(100);
+                assert(game::callSounds.empty() && game::phones.empty());  // a forced call waits 4 s
+                for (int i = 0; i < 90; i++) frame(100);
+                int aboard = 0;
+                for (const auto& p : peds) aboard += p.first >= first && p.second.seated && !p.second.released;
+                assert(ryders ? aboard == ryders : aboard >= 1 && aboard <= 3);
+                const auto& c = game::callSounds;
+                const Talk talk = !c.empty() ? (c[0] >= game::Sound::Ringtone ? Talk::In : Talk::Out) : !game::storyLines.empty() ? Talk::Story : Talk::None;
+                assert(std::count(expected.begin(), expected.end(), talk) && (talk == Talk::None || talk == Talk::Story ? true : aboard == 1));
+                assert(talk == Talk::None || shows("forced"));
+                seen.insert(static_cast<int>(talk));
+            }
+            assert(seen.size() == expected.size());
+        };
+        trip("ForceRyders=1\r\n", 1, {Talk::None});
+        trip("ForceRyders=3\r\n", 3, {Talk::None});
+        trip("ForceRyders=2\r\nForceConversation=1\r\n", 2, {Talk::Story});
+        trip("ForceConversation=1\r\n", 0, {Talk::Story, Talk::In, Talk::Out});
+        trip("ForceIncomingCall=1\r\n", 1, {Talk::In});
+        trip("ForceOutgoingCall=1\r\n", 1, {Talk::Out});
+        trip("ForceIncomingCall=1\r\nForceOutgoingCall=1\r\n", 1, {Talk::In, Talk::Out});
+        trip("ForceRyders=2\r\nForceIncomingCall=1\r\n", 2, {Talk::None});  // the number of Ryders goes first
+    }
+    {  // luggage: who has some, and how a suitcase hangs from the hand
+        using K = bags::Kind;
+        const auto rolled = [](std::vector<std::string> from, std::vector<std::string> to, int wealthFrom = 1, int wealthTo = 1) {
+            locations::Location a, b;
+            a.types = from, a.wealth = wealthFrom, b.types = to, b.wealth = wealthTo;
+            std::set<K> seen;
+            for (int i = 0; i < 200; i++) seen.insert(bags::roll(a, b));
+            return seen;
+        };
+        assert(rolled({"airportarrival"}, {"bar"}) == std::set<K>{K::None});  // (chances 0 up to here)
+        bags::chances.luggage = bags::chances.briefcase = 100, bags::chances.goingHome = 25;
+        const std::set<K> luggage{K::Suitcase, K::Duffle};
+        for (const char* t : {"airportarrival", "airportdeparture", "airportprivate", "cruise", "hotel", "resort"})
+            assert(rolled({"hotel"}, {t}) == luggage && rolled({"resort", "retail"}, {t}) == luggage && rolled({"house"}, {t}) == luggage);
+        for (const char* t : {"airportarrival", "airportdeparture", "airportprivate", "cruise"}) assert(rolled({t}, {"bar"}) == luggage);
+        for (const char* t : {"bar", "restaurant", "attraction", "beach", "retail"})  // hotel guests out for the day
+            assert(rolled({"hotel"}, {t}) == std::set<K>{K::None} && rolled({"resort"}, {t}) == std::set<K>{K::None});
+        assert(rolled({"hotel"}, {"marina"}) == std::set<K>{K::Duffle} && rolled({"house"}, {"marina"}) == std::set<K>{K::None});
+        for (const char* home : {"house", "apartment"}) {
+            assert(rolled({"hotel"}, {home}) == (std::set<K>{K::None, K::Duffle, K::Suitcase}));
+            int some = 0;
+            locations::Location a, b;
+            a.types = {"resort"}, b.types = {home};
+            for (int i = 0; i < 4000; i++) some += bags::roll(a, b) != K::None;
+            assert(some > 880 && some < 1120);  // a quarter
+        }
+        assert(rolled({"hotel", "retail"}, {"bar"}) == (std::set<K>{K::None, K::Shopping}));
+        for (const char* t : {"airportarrival", "hotel", "cruise"})  // on business
+            assert(rolled({t}, {"office"}) == std::set<K>{K::Briefcase} && rolled({"office"}, {t}) == std::set<K>{K::Briefcase});
+        const std::set<K> briefcase{K::Briefcase}, nothing{K::None};
+        for (const char* home : {"house", "apartment", "home"}) {
+            for (const int wealth : {1, 2, 3}) assert(rolled({home}, {"office"}, 0, wealth) == briefcase && rolled({"office"}, {home}, wealth, 0) == briefcase);
+            assert(rolled({home}, {"office"}, 3, 0) == nothing && rolled({"office"}, {home}, 0, 3) == nothing);  // the office's wealth counts
+        }
+        assert(rolled({"hotel"}, {"office"}, 0, 0) == briefcase && rolled({"office"}, {"bar"}, 0, 0) == nothing);
+        assert(rolled({"office"}, {"bar"}) == std::set<K>{K::Briefcase} && rolled({"bar"}, {"office"}) == std::set<K>{K::None});
+        assert(rolled({"retail"}, {"hotel"}) == (std::set<K>{K::None, K::Shopping}) && rolled({"house"}, {"bar"}) == std::set<K>{K::None});
+        bags::chances.luggage = 60;
+        assert(rolled({"hotel"}, {"cruise"}) == (std::set<K>{K::None, K::Suitcase, K::Duffle}));
+        bags::chances.luggage = bags::chances.briefcase = bags::chances.goingHome = 0;
+
+        const auto near = [](hang::V a, hang::V b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 1e-3f; };
+        for (int i = 0; i < 200; i++) {
+            const auto r = [] { return static_cast<float>(rnd::between(-1500, 1500)) / 1000; };
+            const hang::Turn hand = hang::turned({r(), 2 * r(), 2 * r()});
+            assert(near(hang::cross(hand.x, hand.y), hand.z));
+            hang::Turn turn;
+            hang::V away;
+            const hang::V ahead = hang::unit({r(), r() + 2, 0}), low{-0.30f, -0.11f, 0}, high{0.29f, 0.12f, 0.49f};
+            hang::inLeftHand(low, high, ahead, 0.11f, 0.07f, turn, away);
+            const hang::Turn local = hang::turned(hang::angles(hang::seenFrom(hand, turn)));  // as given to the game
+            const hang::Turn world{hang::apply(hand, local.x), hang::apply(hand, local.y), hang::apply(hand, local.z)};
+            assert(near(world.x, turn.x) && near(world.y, turn.y) && near(world.z, {0, 0, 1}) && near(hang::cross(turn.x, turn.y), turn.z));
+            const hang::V top = away + hang::apply(turn, {-0.005f, 0.005f, 0.49f}), left = hang::cross({0, 0, 1}, ahead);
+            assert(near(top, left * 0.07f - hang::V{0, 0, 0.11f}));  // left of the hand, away from the body, and below it
+            assert(near(turn.x, ahead * -1));  // its long side along the way they look
+            assert(near(hang::straightened({turn.x * 7, turn.y * 7, turn.z * 7}).y, turn.y));
+        }
+    }
+    {  // suitcases into the trunk and out again
+        talkplan::tuning = talkplan::Tuning{};
+        talkplan::tuning.storyChance = talkplan::tuning.callChance = 0;
+        enterWorks = true, spawnFails = false;
+        std::vector<std::string> logBefore;
+        const auto begin = [&](int ryders, int luggage, bool ownTrunk = true) {
+            game::trunkUsable = ownTrunk;
+            ini = "[Debug]\r\nDebug=1\r\nForceRyders=" + std::to_string(ryders) + "\r\nForceLuggage=" + std::to_string(luggage) + "\r\n";
+            mod::start();
+            press(I::MissionKey);
+            here = {300, 300, 20};
+            until(S::DrivingToPickup);
+            frame(100);
+            const std::string to = named(true);
+            here = stopOf(named(false));
+            until(S::Boarding);
+            return to;
+        };
+        const auto inHands = [] { return static_cast<int>(game::worldBags.size()); };
+        // To the drop-off, until they are all out and on their way to the trunk (or away from the door with what they have).
+        const auto arrive = [&](const std::string& to) {
+            for (int i = 0; i < 40; i++) frame(100);
+            here = stopOf(to);
+            until(S::Leaving);
+        };
+        const auto rated = [&] { return shows("Ryde rating"); };
+        for (const int ryders : {1, 2, 3}) {
+            for (int again = 0; again < 3; again++) {
+                const int opened = game::lidsOpened, shut = game::lidsShut, made = game::bagsMade;
+                const std::string to = begin(ryders, 1);
+                assert(inHands() == ryders);
+                int most = inHands();
+                std::uint64_t up = 0;  // since the lid was asked to open
+                while (mission::stage() == S::Boarding) {
+                    frame(100);
+                    assert(inHands() <= most);
+                    if (game::lidWanted && !up) up = now;
+                    if (inHands() < most && most == ryders) assert(now - up >= 1000);  // not at once: they reach in first
+                    if (game::lidsShut > shut && up) assert(now - up >= 1700 && now - up < 6000), up = 0;
+                    if (inHands() < most) assert(game::lidsOpened == opened + 1);  // gone only once the lid is up
+                    most = inHands();
+                    if (most) assert(game::lidsShut == shut);  // open until the last one is in
+                }
+                assert(!inHands() && game::lidsOpened == opened + 1 && game::lidsShut == shut + 1 && game::bagsMade == made + ryders);
+                const long long paid = paidBuck + paidCash;
+                arrive(to);
+                bool all = false;
+                for (int i = 0; i < 400 && mission::stage() == S::Leaving; i++) {
+                    frame(50);
+                    all = all || inHands() == ryders;
+                    if (mission::stage() == S::Leaving) assert(paidBuck + paidCash == paid);  // not before they have them all
+                    if (game::lidsShut > shut + 1) assert(all);
+                }
+                assert(mission::stage() == S::Standby && all && inHands() == ryders);
+                assert(game::lidsOpened == opened + 2 && game::lidsShut == shut + 2 && !game::lidWanted);
+                for (int i = 0; i < 30; i++) frame(100);
+                assert(rated() && paidBuck + paidCash > paid && !shows("Kept luggage"));
+                const auto first = game::bagModels.end() - 2 * ryders;  // the same ones back
+                assert(std::multiset<std::string>(first, first + ryders) == std::multiset<std::string>(first + ryders, game::bagModels.end()));
+                for (auto m = first; m != game::bagModels.end(); ++m) assert(m->find("luggage") != std::string::npos);
+            }
+        }
+        for (const int moves : {0, 1}) {  // the driver leaves with them (or first rolls on a little: then they follow)
+            const std::string to = begin(2, 1);
+            until(S::Driving);
+            const long long paid = paidBuck + paidCash;
+            const int shut = game::lidsShut;
+            arrive(to);
+            game::noTrunkWalk = true;
+            for (int i = 0; i < 40; i++) frame(100);
+            const std::size_t before = game::remarksSaid.size();
+            assert(mission::stage() == S::Leaving && !inHands() && shows("Ryders are unloading"));
+            if (moves) {
+                here.x += 8;
+                for (int i = 0; i < 40; i++) frame(100);
+                assert(mission::stage() == S::Leaving && !inHands());
+            }
+            // They shout as it starts to leave, each once (also when it only rolled on, above), a line of theirs; not at the 20 m again.
+            const std::size_t spoken = game::remarksSaid.size();
+            const auto shouts = [&](std::size_t from) {
+                std::multiset<std::uint64_t> who;
+                for (std::size_t i = from; i < game::remarksSaid.size(); i++)
+                    if (game::fits(remarks::toTheft(), game::remarksSaid[i].line)) who.insert(game::remarksSaid[i].ped);
+                return who;
+            };
+            for (int i = 0; i < 9; i++) here.x += 1, frame(100);
+            assert(mission::stage() == S::Leaving && shouts(moves ? before : spoken).size() == 2);
+            here.x += 21;
+            for (int i = 0; i < 30 && mission::stage() == S::Leaving; i++) frame(100);
+            assert(mission::stage() == S::Standby && !inHands() && game::lidsShut == shut);  // (it wasn't open yet)
+            for (int i = 0; i < 30; i++) frame(100);
+            assert(shouts(before).size() == 2);
+            assert(rated() && shows("Kept luggage") && shows("None") && paidBuck + paidCash > paid);  // the fare, no tip
+            bool review = false;
+            for (const char* line : reviews_data::kLuggageReviews) review = review || shows(line);
+            assert(review && std::strlen(reviews_data::kLuggageReviews[0]) <= 42);
+            assert(records::current().recent.back().stars == 1 && records::current().recent.back().tip == 0);
+            game::noTrunkWalk = false;
+        }
+        {  // they can't get to it at the drop-off: they have the suitcase all the same, and nobody is blamed
+            const std::string to = begin(1, 1);
+            until(S::Driving);
+            arrive(to);
+            game::noTrunkWalk = true;
+            int waited = 0;
+            for (; waited < 600 && mission::stage() == S::Leaving; waited++) frame(100);
+            assert(mission::stage() == S::Standby && waited > 150 && waited < 300 && inHands() == 1);
+            for (int i = 0; i < 30; i++) frame(100);
+            assert(rated() && !shows("Kept luggage"));
+        }
+        const auto noTrunk = [&](int luggage, bool usable, bool sticks) {  // in and out by the car door, as shopping bags
+            const int opened = game::lidsOpened;
+            const std::string to = begin(2, luggage, usable);
+            assert(inHands() == 2);
+            until(S::Driving);
+            assert(!inHands() && (sticks || game::lidsOpened == opened));
+            arrive(to);
+            until(S::Standby);
+            assert(inHands() == 2 && (sticks || game::lidsOpened == opened));
+        };
+        noTrunk(1, true, false);  // (can't be reached at the pickup)
+        game::noTrunkWalk = false;
+        noTrunk(1, false, false);  // the engine is in the back
+        noTrunk(2, true, false), noTrunk(3, true, false);  // a briefcase and a duffle bag come into the cabin
+        assert(game::bagModels.back() == "prop_am_con_bag_player_duffle_01a");
+        game::trunkSticks = true, noTrunk(1, true, true), game::trunkSticks = false;  // the lid never opens: it goes on without
+        begin(2, 1);  // called off with the lid up
+        for (int i = 0; i < 100 && !game::lidWanted; i++) frame(50);
+        assert(game::lidWanted);
+        press(I::MissionKey);
+        assert(!mission::active() && !game::lidWanted && !inHands());
+        bags::chances.luggage = 100;
+    }
     std::puts("PASS");
 }

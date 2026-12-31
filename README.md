@@ -1,4 +1,4 @@
-# RydeMe Escort 0.9.0
+# RydeMe Escort 0.9.1
 
 ![RydeMe Escort: ride-share missions for GTA VI](docs/cover.jpg)
 
@@ -20,6 +20,16 @@ Vice City, get them there in one piece, and live with the reviews.
 
 To remove it, delete `RydeMeEscort.asi`, `RydeMeEscort.ini` (settings) and `RydeMeEscort.json` (your record).
 
+To update, replace `RydeMeEscort.asi` with the new one. Your settings and record are kept.
+
+## New in 0.9.1
+- Ryders talk: two or more tell each other stories, and one alone may take or make a phone call, with a voice on the other end.
+- Hellos and goodbyes that fit how the ryde went, and Ryders react to bumps and crashes. Jason and Lucia say something too.
+- Luggage: suitcases go in the trunk, briefcases and duffle bags come along inside. Don't drive off with somebody's suitcase.
+- Short animations on the panels and in the phone app.
+- What a waiting Ryder has in hand is put away instead of dropped when they set off.
+- More pickup and drop-off places: 2,338, up from 2,270. Many of the new ones are in Hamlet.
+
 ## How to play
 The game's own RydeMe app has to be on your phone first; it comes with the story. Then sit at the wheel, alone, in a car
 with rear doors and at least 3 passenger seats.
@@ -36,7 +46,8 @@ Stop at the marker to pick up and to drop off. Drive smoothly, don't crash and d
 stars, your tip and what they write about you.
 
 ## What's in it
-- 2,270 pickup and drop-off places, focused on Vice City for now, with Ryders who fit the place and the hour: flights, beaches, bars, offices, homes.
+- 2,338 pickup and drop-off places, focused on Vice City for now, with Ryders who fit the place and the hour: flights, beaches, bars, offices, homes.
+- Ryders who tell stories, take phone calls, and bring shopping bags and suitcases.
 - Surge pricing by neighbourhood, day, hour and rain.
 - Fares, fees and tips paid as real game money, into BuckMe or in cash.
 - Premium Escort: expensive cars in good condition earn more.

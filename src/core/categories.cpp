@@ -95,6 +95,9 @@ bool airportPartner(const std::string& type) {
 bool isLodging(const std::string& type) { return (parse(type) & (bit(C::Hotel) | bit(C::Motel))) != 0; }
 bool isAttraction(const std::string& type) { return keyOf(type) == "attraction"; }
 bool isGrocery(const std::string& type) { return oneOf(keyOf(type), {"grocery", "supermarket"}); }
+bool isMarina(const std::string& type) { return keyOf(type) == "marina"; }
+bool isHome(const std::string& type) { return (parse(type) & bit(C::Residential)) != 0; }
+bool isOffice(const std::string& type) { return oneOf(keyOf(type), {"office", "business", "work"}); }
 bool isRetail(const std::string& type) { return oneOf(keyOf(type), {"retail", "shopping", "mall"}); }
 bool isBeach(const std::string& type) { return keyOf(type) == "beach"; }
 bool isGym(const std::string& type) { return keyOf(type) == "gym"; }

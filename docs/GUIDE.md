@@ -114,9 +114,46 @@ fare (even after a rough ride, which cuts only the fare and surge) and get no ti
   line over a soft fill, with a faint guide at 85 (five stars from there). For 4 seconds after a loss it says what it was
   for ("Hard braking -4", "Bump -5").
 
-Once seated, each passenger has a 60% chance of saying hello, and on opening the door at the drop-off a 60% chance
-of saying goodbye, each rolled for that passenger alone, after a pause of their own of up to 1 second, in their own game voice (the game's generic greeting and goodbye; the
-game picks the recording).
+Once seated, each passenger has an 80% chance of saying hello, and on opening the door at the drop-off an 80% chance
+of saying goodbye, each rolled for that passenger alone, after a pause of their own of up to 1 second, in their own game voice (the
+game picks the recording). Which line it is, is random too, among those their voice has (names of the game's own lines):
+
+| When | Lines |
+|---|---|
+| Hello | `greet_friendly`, or `greet_friendly_male` to Jason and `greet_friendly_female` to Lucia |
+| Goodbye, 4 or 5 stars | `goodbye_response`, `thanks_friendly` |
+| Goodbye, 3 stars | `generic_disappointed` |
+| Goodbye, 1 or 2 stars | `insult_mutter`, `go_to_hell`, `generic_outrage_callout`, `generic_outrage_insult` |
+| The driver's hello | `greet_friendly`, `greet_response`, `#030686CD` |
+| The driver's goodbye, 4 or 5 stars | `#1EDC3A76` to a man or `#7EED55F4` to a woman, `greet_friendly_farewell`, `thanks_friendly`, `thanks_compliment`, `thanks_clerk`, `#259E7DEA` |
+| The driver's goodbye, 1 or 2 stars | `#07CE6366` |
+| The driver, after a crash | `#D8A99553`, `generic_disappointed`, `excuse_me`, `generic_curse_med`, `generic_shocked_med`, `#07082FFF` |
+| A bump | `bump`, `bump_agitated`, `generic_shocked`, `generic_shocked_high` |
+| A crash | `incoming_reaction`, `generic_frightened`, `generic_frightened_high` |
+
+The driver (Jason or Lucia, in their own voice) says hello to the first passenger to get in, a second after they begin to open the car door, and a goodbye to
+the first one out (none at 3 stars); driver and passengers wait for each other to finish. After a crash the driver has a
+word too, once every passenger has reacted. Lines given by a number have no known name, and those a voice lacks are left out.
+
+Everyone aboard reacts to each bump and each crash the ryde score notices, breaking off what they are saying. A bump is a
+landing or a dip, or a light hit ("Bump"); a crash is anything harder ("Crash", "Bad crash", "Wreck"). Scrapes, and being
+hit while stopped, are let go, as in the score. A story or a phone call goes on with its next line afterwards. The
+lines are in `src/core/remarks.cpp`.
+
+On 60% of the rides with two Ryders or more, one of them tells another a story and the other one answers: the talks people
+in the streets have, in the game's own recordings. It is always one that both of them have the lines for; when there is
+none, it is a remark and an answer to it, then two to five rounds in which the first one says "chatter" (below), if their voice has it, and the other one gives short answers. On 60% of the rides a Ryder alone is on the phone. Half of these calls come in:
+their phone rings (one of twelve ringtones, never the last one again), they look at it and answer. The others they dial, and wait until it's picked up;
+after two dialed ones in a row the next one comes in. Then it's their side of a
+story, or as often a generic call: "what's up", 3 to 8 short lines picked at random (small talk, answers and mutters their voice
+has) and a goodbye. Where their voice has it, about half of those lines are "chatter": one number of the game's (C4F11994) with many
+unrelated remarks in it, so it comes several times in a call, each time another recording. The game doesn't say how many there are:
+one that stays silent tells the mod, and it takes another. In pauses of 4 to 15 seconds the other end speaks: a thin, tinny voice from the phone, one of five women and five men (two each with a Latino accent or speaking AAVE), the same for the whole call
+(`tools/make-walla.py`). On a shorter drive there are fewer lines, and a beep ends every call. If the game gives a Ryder no phone, the call goes on all the same, on speaker (the log line "no phone came out" says what the game answered). A conversation begins at a random point between 10% and 40% of the
+way (sooner on a short ride), never within 10 seconds of a crash or hard driving, and only with enough of the drive left
+to finish it; otherwise there is none. The story told last isn't told again while they have another. No more lines come
+once the drop-off is reached. The numbers are in `src/core/talk_plan.h`. With `Debug=1` the debug window's Conversation
+card says whether one is planned and when, or why not, what each Ryder's voice has, and who is speaking.
 
 RydeMe Escort waits for the game's own RydeMe app: until the story puts it on your phone, there is no RydeMe Escort
 tile and logging on is refused. (The tile is decided each time the phone opens, from the phone's own apps. For logging
@@ -177,6 +214,13 @@ for the leg being driven). The score chart and the rating panel's bars use the b
 50%, over a soft pink fill, with a dashed guide at 75%. Logging off shows the shift's summary on the phone app (see "Phone app"). The icons are PNGs (`assets/icons`, drawn by
 `tools/make-icons.py`), embedded in the `.asi` and written to `%TEMP%\RydeMeEscort` for ViceHook's `createTexture`;
 without them the panel draws text arrows. Earnings are in the phone app and `RydeMeEscort.json`.
+
+Short animations play when something has just happened, and nothing loops. The rating panel eases open, then its stars fill
+by halves (five of them glint), the points count up while the bars grow, and the tip lands last: about 2.6 seconds at most.
+On the driver panel a point loss pops in and fades out, a fare that changes during the ryde rolls to its new total, and
+one headline fades into the next. A request's countdown pulses in its last five seconds, and "Accepted" pops. On the
+phone, the Earnings page's bars grow in, and the shift summary counts up before the rating slides from its old figure to
+the new one. They are timed in `src/core/ui.cpp` (the driver panel's in `src/core/hud.cpp`).
 
 ## Surge pricing
 
@@ -365,7 +409,8 @@ the first request still comes 3 to 8 s after logging on, once the log-on chime i
 off, default 50) sets their volume. To change a sound, replace
 its WAV (16-bit PCM) and run `tools/embed-file.py`, e.g. `tools/embed-file.py assets/sounds/rydeme_request.wav src/vicehook/sounds/rydeme_request.h kRideRequestWav`
 (log on: `rydeme_log_on` / `kLogOnWav`, log off: `rydeme_log_off` / `kLogOffWav`, pickup: `rydeme_pickup` / `kPickupWav`, ride complete: `rydeme_ride_complete` / `kRideCompleteWav`, ryde accepted:
-`rydeme_ryde_accepted` / `kRydeAcceptedWav`). `tools/make-dings.py` makes the request and ryde-accepted chimes from `rydeme_two_dings.wav`.
+`rydeme_ryde_accepted` / `kRydeAcceptedWav`). A Ryder's phone
+(`rydeme_call_dial`, `rydeme_call_ringback`, `rydeme_call_end`, `ringtone_*`, and the voice on the other end) has fixed volumes, apart from `SoundVolume` (60%, the voice 50%: `kPhoneVolume` and `kWallaVolume` in `sound_vicehook.cpp`), is heard from where the Ryder is (quieter with distance from the camera, silent 25 m away), and is made by `tools/make-call-sounds.py` and `tools/make-ringtones.py` (the voice: `tools/make-walla.py`). `tools/make-dings.py` makes the request and ryde-accepted chimes from `rydeme_two_dings.wav`.
 
 ## Notifications
 
@@ -423,6 +468,19 @@ Debug=1
 
 It stays when the file is rewritten or saved from the phone app; a `Debug=0` is dropped by a rewrite.
 
+For trying out conversations, these can go under `Debug=1` (they do nothing without it, and aren't in the file either):
+
+| Line | |
+| --- | --- |
+| `ForceRyders=2` | every ryde has this many Ryders, 1 to 3; 0 = as usual |
+| `ForceLuggage=1` | every Ryder, anywhere, has a suitcase; 2 = a briefcase, 3 = a duffle bag; 0 = as usual |
+| `ForceConversation=1` | every ryde has its conversation: a story with two Ryders or more, a phone call with one |
+| `ForceIncomingCall=1` | every ryde has one Ryder, whose phone rings (a forced call begins 4 s after everyone is in) |
+| `ForceOutgoingCall=1` | every ryde has one Ryder, who dials someone |
+
+A forced conversation begins once everyone is seated and the hellos are over. `ForceRyders` goes first: with 2 or 3 there
+are no calls. With both calls forced it is one or the other at random. A new number of Ryders counts from the next request.
+
 ## Weather (debug)
 
 With `Debug=1`, the debug window's Player section shows the weather: the type ("Clouds"), or while it changes, both
@@ -477,7 +535,7 @@ seconds. The rules and numbers are in `src/core/ridescore.h`.
 
 Ryders do something while they wait: on their phone, arms crossed, waiting, smoking or having a drink, each of a party something else.
 Six in ten do what goes with the place, where there is such a thing: sunscreen at a beach (8 AM to 6 PM, dry), a map at a hotel, ill at a
-hospital or clinic, worn out at a gym, photos or a selfie at an attraction. When you stop they break it off at once and walk over. With
+hospital or clinic, worn out at a gym, photos or a selfie at an attraction. When you stop they break it off at once and walk over; what they had in hand vanishes, as if put in a pocket. With
 `Debug=1` its name is shown over the Ryder; `ViceHook.log` has a `waiting:` line for each step. The choices are in `src/core/waits.cpp`.
 
 ## Shopping bags
@@ -487,10 +545,32 @@ a shopping bag (a place that is both: a grocery bag). Others carry none. The bag
 give them one they come without. The shopping bags are two models in turn; with `Debug=1` the model's name is shown over
 the Ryder. `ViceHook.log` has a `bag:` line for each step.
 
+## Luggage
+
+Ryders picked up at an airport or a cruise terminal, or on their way to one or to a hotel, have a suitcase (three in four) or a
+duffle bag. Hotel guests on their way to a marina have a duffle bag, one in four of those to a house or an apartment a suitcase or a
+duffle bag, and those going anywhere else none. As for briefcases, those between an airport, a cruise terminal or a hotel and an office have a briefcase, and so do those picked up at an
+office of wealth 1 or more, or going to one from home. That is 70 in 100 of them (the one in four aside), each on their own; the chances are
+`bags::Chances` in `src/core/bags.h`. A shop's bag goes before luggage for a destination.
+
+Briefcases and duffle bags come into the car with them, and vanish and return like shopping bags. Suitcases go in the trunk
+(`src/core/trunk.cpp`): the Ryders walk to the back of the car, the lid opens, each reaches in for about a second and puts theirs in (it disappears), the lid
+shuts after the last one, and they go to their doors. At the drop-off they get them out again the same way, and only then
+is the ryde paid and rated.
+
+- No lid at the back (none at all, broken off, or the engine is there), or a Ryder who can't get to it within 20 s: the
+  suitcase vanishes at the car door instead. At the drop-off, after 20 s they have it where they stand, and the ryde ends as usual.
+- Drive off before they have it, and they shout after you (`toTheft` in `src/core/remarks.cpp`). Over 20 m away: no points, one star, no tip and a review about it. The fare is still
+  paid (`kFareIfKept` in `src/core/mission.cpp`, in 100 of it).
+
+Nine suitcase models are used in turn. The game has a way of carrying three of them; the others are fixed to the hand by the
+mod, measured when the Ryder first takes it. `ViceHook.log` has `trunk:` lines, one of them with what was found out about each car model.
+
 ## Debug window
 
 With `Debug=1`, the debug window sits at the bottom right as a stack of small cards, one per subject: Player, World
-(game time, weather), Stops, Ride, Demand here, Ryde score, Pickup, Drop-off, Car, G-force, Collision (the raw collision natives, to
+(game time, weather), Stops, Ride, Demand here, Ryde score, Conversation (what the Ryders can tell each
+other, and who is speaking), Pickup, Drop-off, Car, G-force, Collision (the raw collision natives, to
 learn what they report in GTA VI: collided now and when, count, `_GET_COLLISION_INTENSITY` with a 5 s chart, and the
 last damage source: vehicle, object or ped). Text is at most 12 px. When
 a column would reach the top of the screen, the next card starts a new column to its left, so more can be added.

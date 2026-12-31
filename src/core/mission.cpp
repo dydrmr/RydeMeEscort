@@ -14,6 +14,7 @@
 #include "dispatch.h"
 #include "areas.h"
 #include "tips.h"
+#include "remarks.h"
 #include "ridescore.h"
 #include "gforce.h"
 #include "pace.h"
@@ -22,6 +23,9 @@
 #include "promos.h"
 #include "records.h"
 #include "regions.h"
+#include "stories.h"
+#include "calls.h"
+#include "talk_plan.h"
 #include "streets.h"
 #include "fare.h"
 #include "geometry.h"
@@ -36,6 +40,7 @@
 #include "seating.h"
 #include "spawner.h"
 #include "surge.h"
+#include "trunk.h"
 #include "ui.h"
 
 namespace mission {
@@ -66,11 +71,21 @@ constexpr int kSpawnAttempts = 2, kRespawns = 4;
 constexpr float kImmuneSpeed = 2.2352f;   // 5 mph, in m/s
 constexpr float kHazardSpeed = 4.4704f;   // 10 mph
 constexpr std::uint64_t kHazardLingerMs = 4000;  // hazards stay on this long after the last passenger is out
-constexpr int kBagChance = 60;  // in 100, for each Ryder on their own: one from a shop with bags (bags::from) carries one
 // The bag goes when their car door opens with them this close; or once they have been at the door for a while and it
 // stays shut, or haven't moved for a while near the car (the bag may be why).
 constexpr float kBagOpening = 2.5f, kBagAtDoor = 1.5f, kBagNearCar = 10, kBagStill = 0.3f;
 constexpr std::uint64_t kBagStillMs = 2500, kBagAtDoorMs = 4000;
+// Suitcases go in the trunk. A Ryder has this long to get there (again when the car moves), or takes theirs along to the door.
+constexpr std::uint64_t kTrunkPatience = 20000, kTrunkFaceMs = 700;
+// At the open trunk: they reach in for about a second (each a little different), and stay a moment with the suitcase in or in hand.
+constexpr int kReachFromMs = 800, kReachToMs = 1500;
+constexpr std::uint64_t kPutInMs = 700, kTakenOutMs = 1300;  // the second from when it is on its way to their hand (about 0.5 s)
+constexpr float kAtTrunk = 0.9f, kNearlyAtTrunk = 2;     // from where they are to stand; the second once they stand still
+constexpr float kTrunkApart = 0.75f;                     // beside each other behind the car
+constexpr float kDrivesOff = 4;                          // the car rolling and this far from there: they shout after it
+constexpr float kDroveOff = 20;                          // the car this far from where they got out: gone with their suitcase
+constexpr std::uint64_t kUnloadMost = 45000;             // however often the car is moved
+constexpr int kFareIfKept = 100;                         // in 100 of the fare: what is still paid then (no tip, one star)
 // In the rain: how often it is checked whether a passenger is under cover, and how old the last look may be to count at all.
 constexpr std::uint64_t kLookUpMs = 200, kLookUpStaleMs = 2000;
 constexpr int kCashTipsInTen = 4;  // how often a tip is handed over in cash, all of it; the rest are tipped in the app, with the fare
@@ -85,9 +100,18 @@ struct Passenger {
     game::Seat seat = game::Seat::RearRight;
     bool held = false, entering = false, toDoor = false, wasSeated = false, warped = false, out = false, forcedOut = false;
     bool bagBack = false;      // out of the car, and given back the bag they came with, if any
-    bool bagRolled = false;    // whether they carry a shopping bag: rolled once they stand on loaded ground
+    bool bagRolled = false;    // whether they carry a bag or luggage: rolled once they stand on loaded ground
     Position bagAt{};          // boarding with a bag: where they were last seen moving, and when
     std::uint64_t bagMovedAt = 0, bagDoorAt = 0;  // bagDoorAt: at their car door since (0: not there)
+    // Their suitcase and the trunk: on the way there with it, in there, on the way there to get it.
+    enum class Case { None, ToLoad, Loaded, ToUnload } luggage = Case::None;
+    bool trunkClose = false;   // sent to their place behind the car, not just to the car
+    float trunkSide = 0;       // that place: metres to the right of the middle
+    Position trunkCar{}, trunkLast{}, unloadCar{};  // where the car stood when they were sent, where they were last seen moving, where the car stood when they got out
+    std::uint64_t trunkUntil = 0, trunkMovedAt = 0, trunkAt = 0, unloadUntil = 0;  // trunkAt: at the trunk since (0: not there)
+    std::uint64_t reachUntil = 0, putInAt = 0, takenOutAt = 0;
+    bool shouted = false;      // after the car that leaves with their suitcase
+    // at the open trunk: busy until; when the suitcase went in, and came out (0: not yet)
     bool covered = false, coverSeen = false;  // in the rain: something over their head; what the last look up said
     std::uint64_t lookedUpAt = 0;
     bool greetRolled = false;  // the hello: rolled on first being seated
@@ -125,6 +149,15 @@ struct Fare {
     std::string payer;                              // the passenger who pays and rates: "Dana"
     game::CarCondition car;                         // the car as the passengers found it getting in
     bool carRead = false;
+    talkplan::Plan talk;       // a story or a phone call on the way (talk_plan.h)
+    bool talkDecided = false;
+    std::uint64_t roughAt = 0;  // the last crash or hard driving (0: none)
+    int felt[2] = {0, 0};  // the bumps and crashes they have answered
+    bool driverGreeted = false, driverSaidBye = false;
+    int roughCount = 0;
+    bool luggageKept = false;  // the driver left before they had their suitcases back
+    std::string storyShared;   // what their voices have together, read at the pickup (empty: not known yet)
+    std::uint64_t spawnedAt = 0, voicesAskedAt = 0;  // all of them there since; their voices last asked
 };
 
 config::Settings settings;
@@ -219,41 +252,15 @@ std::uint64_t lastSample;
 float speed;
 
 std::uint64_t now() { return game::milliseconds(); }
-constexpr std::uint32_t kGenericGreet = 0x9C023ECA;  // speech context generic_greet: "Why hello!", "Hey there!"
-constexpr std::uint32_t kBye = 0x9AE2B3FC;           // speech context bye: "Bye now!"
-constexpr int kGreetChance = 60;      // in 100, for each passenger
+constexpr int kGreetChance = 80;      // in 100, for each passenger
 constexpr int kGreetPauseMs = 1000;   // the most a hello waits after they sit down (2000 at first)
-constexpr int kByeChance = 60;        // in 100, for each passenger
+constexpr std::uint64_t kForcedCallMs = 4000;     // a forced call: that long after everyone got in
+constexpr std::uint64_t kStoryPatienceMs = 6000;  // the most it waits for everyone to be seated and done with their hellos
+constexpr int kByeChance = 80;        // in 100, for each passenger
+constexpr int kDriverByeMs = 1300;    // the driver's own goodbye after the door opens: after theirs, if they say one
+constexpr int kDriverHelloMs = 1000;  // the driver's hello after the first passenger's door begins to open
+constexpr float kAtDoor = 1.8f;       // m from their car door: at it
 constexpr int kByePauseMs = 1000;     // the most a goodbye waits after they open the door (2000 at first)
-
-// Lines to be said: kept apart from the fare, so a goodbye still due once the ride is paid and the passengers are let
-// go is said all the same.
-struct Line {
-    game::PedHandle ped;
-    std::uint32_t context = 0;
-    std::uint64_t at = 0;
-    const char* what = "";
-};
-std::vector<Line> lines;
-
-// CHANCE in 100 of PED saying CONTEXT after a random pause of up to PAUSE ms: rolled for each passenger on their own,
-// chance and pause alike.
-void maybeSay(const game::PedHandle& ped, std::uint32_t context, int chance, int pause, const char* what) {
-    if (rnd::between(1, 100) > chance) return;
-    lines.push_back({ped, context, now() + static_cast<std::uint64_t>(rnd::between(0, pause)), what});
-}
-
-void updateLines() {
-    for (auto l = lines.begin(); l != lines.end();) {
-        if (now() < l->at) {
-            ++l;
-            continue;
-        }
-        const bool said = game::sayLine(l->ped, {l->context});
-        game::log(std::string("speech: a passenger's ") + l->what + (said ? " said" : " not said"));
-        l = lines.erase(l);
-    }
-}
 
 // How fast passengers out in the open go to the car: their usual walk in the dry, hurrying in the rain (pace.h).
 float rainPace() { return pace::forRain(game::rainLevel()); }
@@ -502,8 +509,9 @@ void updateSpawns(const Position& player) {
         }
         if (p.state == Passenger::State::Present && !p.held && !p.bagRolled) {
             p.bagRolled = true;
-            const bags::Kind bag = bags::from(job.pickup.types);
-            if (bag != bags::Kind::None && rnd::between(1, 100) <= kBagChance)
+            static constexpr bags::Kind kForced[] = {bags::Kind::None, bags::Kind::Suitcase, bags::Kind::Briefcase, bags::Kind::Duffle};
+            const bags::Kind bag = settings.forceLuggage ? kForced[settings.forceLuggage] : bags::roll(job.pickup, job.destination);
+            if (bag != bags::Kind::None)
                 bags::give(p.ped, bag);  // they just stand: most waits need that hand
             else if (current == Stage::DrivingToPickup)
                 waits::begin(p.ped, job.pickup.types, hour(), game::rainLevel());
@@ -579,7 +587,9 @@ void dropFare() {
     for (const auto& p : job.passengers)  // (those dropped off keep theirs)
         if (p.state == Passenger::State::Present) bags::take(p.ped), waits::forget(p.ped);
     for (const auto& ped : job.arrived) bags::take(ped);
+    trunk::letGo();
     ridescore::stop();
+    remarks::forget();
     if (job.routeTicket) game::roadDistanceCancel(job.routeTicket);
     job.routeTicket = 0;
     clearPassengerBlips();
@@ -731,7 +741,10 @@ void dispatchFare(const Position& player) {
         nextFareAt = now() + 10000;
         return;
     }
-    job.passengers = passengersFor(job.pickup, dispatch::passengerCount());
+    int ryders = dispatch::passengerCount();
+    if (settings.forceRyders) ryders = settings.forceRyders;
+    else if (settings.forceIncomingCall || settings.forceOutgoingCall) ryders = 1;  // only a Ryder alone makes a call
+    job.passengers = passengersFor(job.pickup, ryders);
     // Both ends' zones (from the region outlines) and streets, for the debug window and the log.
     pickupEnd = EndInfo{};
     dropEnd = EndInfo{};
@@ -1010,6 +1023,100 @@ void walkToDoor(Passenger& p, const Position& at, const Position& car, float hea
         game::walkToPlayer(p.ped, paceOf(p));
 }
 
+// Where a passenger stands to reach the trunk, and the way there: like the car door, only the last metres are ordered to the point.
+Position trunkPlace(const Passenger& p, const game::Trunk& t) {
+    return {t.behind.x + p.trunkSide * std::cos(t.heading), t.behind.y + p.trunkSide * std::sin(t.heading), t.behind.z};
+}
+float flat(const Position& a, const Position& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+void walkToTrunk(Passenger& p, const Position& at, const game::Trunk& t) {
+    p.trunkClose = flat(at, t.car) < kDoorRange || !inCar();
+    p.trunkCar = t.car;
+    p.trunkAt = 0;
+    p.trunkLast = at;
+    p.trunkMovedAt = now();
+    p.trunkUntil = now() + kTrunkPatience;
+    if (p.trunkClose) game::walkTo(p.ped, trunkPlace(p, t), paceOf(p));
+    else game::walkToPlayer(p.ped, paceOf(p));
+}
+
+// On the way to the trunk: true once they stand at it, turned to it, it is open, and they have reached in for a while.
+bool atOpenTrunk(Passenger& p, const Position& at, const game::Trunk& t) {
+    if (!p.trunkAt) {
+        if (flat(at, p.trunkLast) > kBagStill) p.trunkLast = at, p.trunkMovedAt = now();
+        if (!p.trunkClose && flat(at, t.car) < kDoorRange) {
+            const std::uint64_t until = p.trunkUntil;
+            walkToTrunk(p, at, t);
+            p.trunkUntil = until;
+        }
+        const float off = flat(at, trunkPlace(p, t));
+        if (off > kAtTrunk && !(off < kNearlyAtTrunk && now() - p.trunkMovedAt > 1000)) return false;
+        p.trunkAt = now();
+        p.reachUntil = 0;
+        game::standStill(p.ped, 15000);
+        game::faceTowards(p.ped, t.car, 1500);
+    }
+    if (!trunk::open() || now() - p.trunkAt < kTrunkFaceMs) return false;
+    if (!p.reachUntil) p.reachUntil = now() + static_cast<std::uint64_t>(rnd::between(kReachFromMs, kReachToMs));
+    return now() >= p.reachUntil;
+}
+
+// True once their hands are free: the suitcase is in the trunk, or they gave up on it (it goes at the car door then, as bags do).
+bool suitcaseLoaded(Passenger& p, const Position& at, const game::Trunk& t) {
+    if (p.putInAt) {
+        if (now() - p.putInAt < kPutInMs) return false;
+        p.luggage = Passenger::Case::Loaded;
+        return true;
+    }
+    p.luggage = Passenger::Case::None;
+    if (!bags::holding(p.ped)) return true;
+    if (!t.usable || (!p.trunkAt && now() >= p.trunkUntil)) {
+        game::log("trunk: not reached in time, the suitcase goes in by the door");
+        return true;
+    }
+    p.luggage = Passenger::Case::ToLoad;
+    if (!atOpenTrunk(p, at, t)) return false;
+    bags::stow(p.ped);
+    p.putInAt = now();
+    game::log("trunk: a suitcase put in");
+    return false;
+}
+
+// Those holding a suitcase put it in the trunk first, side by side, if the car has one.
+void planLoading(const std::vector<Passenger*>& here, const std::vector<Position>& where) {
+    game::Trunk t;
+    std::vector<std::size_t> loading;
+    for (std::size_t i = 0; i < here.size(); i++)
+        if (bags::isSuitcase(here[i]->ped) && bags::holding(here[i]->ped)) loading.push_back(i);
+    if (loading.empty()) return;
+    if (!game::trunk(t) || !t.usable) {
+        game::log("trunk: none at the back of this car, suitcases go in by the door");
+        return;
+    }
+    // Left to right as they stand, so that they don't cross.
+    const auto side = [&](std::size_t i) {
+        return (where[i].x - t.car.x) * std::cos(t.heading) + (where[i].y - t.car.y) * std::sin(t.heading);
+    };
+    std::sort(loading.begin(), loading.end(), [&](std::size_t a, std::size_t b) { return side(a) < side(b); });
+    for (std::size_t k = 0; k < loading.size(); k++) {
+        Passenger& p = *here[loading[k]];
+        p.trunkSide = (static_cast<float>(k) - static_cast<float>(loading.size() - 1) / 2) * kTrunkApart;
+        p.luggage = Passenger::Case::ToLoad;
+        walkToTrunk(p, where[loading[k]], t);
+    }
+}
+
+// Their hands free after the trunk: on to their seat.
+void onToSeat(Passenger& p, const Position& at, const Position& car, float heading) {
+    p.boardBy = std::max(p.boardBy, now() + kBoardLeast);
+    if (job.passengers.size() == 1) {
+        getIn(p);
+    } else {
+        walkToDoor(p, at, car, heading);
+        p.doorUntil = now() + kBoardLeast * 2 / 3;
+    }
+}
+
 // Seats are chosen from where everyone stands. A party walks to its own doors first, so nobody
 // gets in by another's and drags them out.
 void board() {
@@ -1025,12 +1132,14 @@ void board() {
     }
     disband();  // group members would follow their leader to the same door
     const std::vector<game::Seat> seats = seating::assign(car, heading, where);
+    planLoading(here, where);
     for (std::size_t i = 0; i < here.size(); i++) {
         Passenger& p = *here[i];
         p.seat = seats[i];
         const float d = geometry::distance(where[i], car);
         const auto patience = std::min(kBoardMost, std::max(kBoardLeast, static_cast<std::uint64_t>(d) * kBoardPerMetre));
         p.boardBy = now() + patience;
+        if (p.luggage == Passenger::Case::ToLoad) continue;
         if (here.size() == 1) {
             getIn(p);
         } else {
@@ -1111,20 +1220,25 @@ void startRide() {
 
 
 void greet();
+void driverGreets(const Position& car, float heading);
 
 void boarding(const Position& player) {
     if (refused(closestPassenger(player)) || !on || !inCar()) return;
-    greet();
     Position car;
     float heading;
-    if (!game::vehiclePose(car, heading)) return;
+    const bool posed = game::vehiclePose(car, heading);
+    if (posed) driverGreets(car, heading);  // (first, so that theirs comes after it)
+    greet();
+    if (!posed) return;
     // The car was moved during boarding: new orders from its new place, and more time for the longer walk.
     const bool moved = carMoved();
     if (moved) {
         noteCar();
         game::log("car moved: passengers sent to its new place");
     }
-    bool waiting = false;
+    bool waiting = false, loading = false;
+    game::Trunk rear;
+    game::trunk(rear);
     for (auto& p : job.passengers) {
         if (p.state != Passenger::State::Present) {
             waiting = waiting || now() - stageSince < kWarpGrace;  // nobody to see: a short pause
@@ -1134,6 +1248,14 @@ void boarding(const Position& player) {
         if (s.seated) {
             if (bags::stow(p.ped)) game::log("bag: put away once they sat in the car");
             p.wasSeated = true;
+            if (p.luggage == Passenger::Case::ToLoad) p.luggage = p.putInAt ? Passenger::Case::Loaded : Passenger::Case::None;
+            continue;
+        }
+        if (p.luggage == Passenger::Case::ToLoad) {
+            waiting = true;
+            if (moved && !p.putInAt) walkToTrunk(p, s.position, rear);
+            if (suitcaseLoaded(p, s.position, rear)) onToSeat(p, s.position, car, heading);
+            else loading = true;
             continue;
         }
         if (p.wasSeated) {  // pulled back out: send them in again
@@ -1168,21 +1290,146 @@ void boarding(const Position& player) {
         // Carry on even if the game never reports them seated.
         waiting = waiting || !p.warped || now() < p.boardBy + kWarpGrace;
     }
+    if (!loading) trunk::shut();  // open until the last suitcase is in
     if (!waiting) startRide();
 }
 
-// Each passenger, on first being seated, has a kGreetChance in 100 of saying a generic hello, after a random pause of
+// Each passenger, on first being seated, has a kGreetChance in 100 of saying hello, after a random pause of
 // up to kGreetPauseMs.
 void greet() {
     for (auto& p : job.passengers) {
         if (p.state != Passenger::State::Present || p.greetRolled || !game::pedStatus(p.ped).seated) continue;
         p.greetRolled = true;
-        maybeSay(p.ped, kGenericGreet, kGreetChance, kGreetPauseMs, "hello");
+        if (rnd::between(1, 100) <= kGreetChance) remarks::say(p.ped, remarks::hellos(game::playerCharacter()), kGreetPauseMs, "hello");
     }
+}
+
+// The driver says hello to the first one to get in, as they do.
+void driverGreets(const Position& car, float heading) {
+    if (job.driverGreeted) return;
+    for (const auto& p : job.passengers) {
+        if (p.state != Passenger::State::Present || !p.entering) continue;
+        const game::PedStatus s = game::pedStatus(p.ped);
+        // Their door opening, with them at it, is the get-in animation begun (on foot beside the car they are not in yet).
+        const bool opening = game::seatDoorOpen(p.seat) && geometry::distance(s.position, seating::doorPoint(car, heading, p.seat)) <= kAtDoor;
+        if (!s.seated && !opening) continue;
+        job.driverGreeted = true;
+        remarks::driverSays(p.ped, remarks::driverHellos(), s.seated ? 0 : kDriverHelloMs, "hello");
+        game::log(s.seated ? "driver: hello as the first passenger is seated" : "driver: the first passenger opens the door, hello in a second");
+        return;
+    }
+}
+
+// Every bump and every crash the ryde score notices makes everyone aboard say something. A story or a phone call waits,
+// then goes on with its next line.
+void reactToJolts() {
+    const ridescore::Score& s = ridescore::score();
+    const bool bump = s.felt[0] > job.felt[0], crash = s.felt[1] > job.felt[1];
+    std::copy(std::begin(s.felt), std::end(s.felt), job.felt);
+    if (!bump && !crash) return;
+    std::vector<game::PedHandle> aboard;
+    for (const auto& p : job.passengers)
+        if (p.state == Passenger::State::Present && game::pedStatus(p.ped).seated) aboard.push_back(p.ped);
+    if (aboard.empty()) return;
+    stories::interrupt();
+    calls::interrupt();
+    remarks::react(aboard, crash ? remarks::Jolt::Crash : remarks::Jolt::Bump);
+}
+
+void tellShared(const std::string& found, const std::string& when) {
+    if (found == job.storyShared) return;
+    job.storyShared = found;
+    game::log("story: " + found + " (" + when + ")");
+}
+
+// As soon as all of them stand at the pickup and their voices answer: what they have together. Read again as the drive
+// begins, which is what counts.
+void readVoices() {
+    if (!job.storyShared.empty() || current == Stage::Standby || now() - job.voicesAskedAt < 250) return;
+    for (const auto& p : job.passengers)
+        if (p.state != Passenger::State::Present && p.state != Passenger::State::Virtual) return;
+    const auto peds = presentPeds();
+    if (peds.size() < 2) return;
+    if (!job.spawnedAt) job.spawnedAt = now();
+    job.voicesAskedAt = now();
+    const std::string found = stories::shared(peds);
+    if (!found.empty()) tellShared(found, "known " + std::to_string(now() - job.spawnedAt) + " ms after the last one appeared");
+}
+
+// Progress, 0..1: how much nearer the drop-off the player is than the pickup was (straight lines). Further away than that
+// (a detour, or a pickup behind the car), the whole length grows to that distance, never shrinks.
+float wayDone(const Position& player) {
+    const float trip = geometry::distance(job.pickup.stop.position, job.destination.stop.position);
+    if (trip <= 1) return 0;
+    const float left = geometry::distance(player, job.destination.stop.position);
+    job.progressSpan = std::max({job.progressSpan, trip, left});
+    return 1 - left / job.progressSpan;
+}
+
+// The drive left: by the fare's fair time (its ETA without the 20% slack) and, once some of the way is done, by the pace so far.
+std::uint64_t driveLeftMs(float done) {
+    float whole = static_cast<float>(job.quote.etaMs) / 1.2f;
+    if (done > 0.15f) whole = (whole + static_cast<float>(now() - stageSince) / done) / 2;
+    return static_cast<std::uint64_t>(whole * (1 - done));
+}
+
+void noteRough() {  // crashes and bumps, and hard or violent driving; firm cornering and braking are everyday
+    const ridescore::Score& s = ridescore::score();
+    const int count = s.incidents[1] + s.incidents[2] + s.hits[1] + s.hits[2] + s.hits[3] + s.hits[4];
+    if (count > job.roughCount) job.roughAt = now();
+    job.roughCount = count;
+}
+
+// Two Ryders or more: one tells another a story. One alone makes a phone call. Once a ride at most: whether and when is
+// decided once everyone is seated and the hellos are over.
+void tellStory(const Position& player) {
+    noteRough();
+    if (job.talkDecided && job.talk.state != talkplan::State::Planned) return;
+    const bool late = now() - stageSince >= kStoryPatienceMs;
+    std::vector<game::PedHandle> aboard;
+    bool ready = !remarks::any();
+    for (const auto& p : job.passengers) {
+        if (p.state != Passenger::State::Present) continue;
+        const bool seated = game::pedStatus(p.ped).seated;
+        if (seated) aboard.push_back(p.ped);
+        ready = ready && seated && !game::speaking(p.ped);
+    }
+    if (!ready && !late) return;
+    const bool alone = aboard.size() == 1 && presentPeds().size() == 1;
+    const float done = wayDone(player);
+    const talkplan::Tuning& tune = talkplan::tuning;
+    if (!job.talkDecided) {
+        const stories::Kind kind = !alone ? stories::has(aboard) : calls::can(aboard[0]) ? stories::Kind::Story : stories::Kind::Nothing;
+        if (kind == stories::Kind::Nothing && !late) return;  // a voice can take a moment to be there
+        job.talkDecided = true;
+        if (aboard.empty() || (aboard.size() == 1 && !alone)) return;
+        if (!alone) {
+            const std::string found = stories::shared(aboard);
+            if (!found.empty()) tellShared(found, "as the drive began");
+        }
+        if (kind == stories::Kind::Nothing) {
+            job.talk.note = "none: nothing they could say";
+        } else if (settings.forceConversation || (alone && (settings.forceIncomingCall || settings.forceOutgoingCall))) {
+            job.talk = talkplan::force();
+        } else {
+            job.talk = talkplan::make(alone ? tune.callChance : tune.storyChance, rnd::between(1, 100), static_cast<float>(rnd::between(0, 1000)) / 1000,
+                                      alone ? tune.callMs : kind == stories::Kind::Story ? tune.storyMs : tune.smallTalkMs, driveLeftMs(done));
+        }
+        game::log(std::string("conversation: ") + (alone ? "phone call, " : "") + job.talk.note);
+    }
+    if (job.talk.state != talkplan::State::Planned || remarks::reacting()) return;
+    if (alone && job.talk.forced && now() - stageSince < kForcedCallMs) return;
+    const bool begins = talkplan::due(job.talk, done, driveLeftMs(done), job.roughAt ? now() - job.roughAt : tune.calmMs);
+    if (job.talk.state != talkplan::State::Planned) game::log("conversation: " + job.talk.note);
+    if (!begins) return;
+    const bool in = settings.forceIncomingCall, out = settings.forceOutgoingCall;
+    if (alone) calls::begin(aboard[0], driveLeftMs(done), in == out ? calls::Way::Any : in ? calls::Way::In : calls::Way::Out);
+    else tellShared(stories::begin(aboard), "as it began");
 }
 
 void drive(const Position& player) {
     greet();
+    tellStory(player);
     if (!atStop(player, job.destination.stop.position, kArriveRange)) return;
     job.arrivedAt = now();
     dispatchText = "Stop at the marker";
@@ -1297,6 +1544,7 @@ tips::Ride judged() {
     p.dropOff = job.stopMetres >= 0 ? ridescore::dropOff(job.stopMetres) : 0;
     if (job.carRead) p.car = ridescore::car(tips::carCondition(job.car.body, job.car.engine, job.car.dirt, &r.dirtWorst, &r.carWorst));
     r.parts = p.stricter(strictness()).rounded();
+    if (job.luggageKept) r.parts.luggage = ridescore::kLuggagePoints;
     return r;
 }
 ridescore::Parts lastParts;  // the last paid ride's
@@ -1312,7 +1560,7 @@ void noteScore() {
 // The rating panel after a ride: shown for kRatingMs (15 s) under the info panel.
 constexpr std::uint64_t kRatingMs = 15000;
 ui::RatingPanel rating;
-std::uint64_t ratingUntil = 0;
+std::uint64_t ratingAt = 0, ratingUntil = 0;
 tips::Crash reviewCrash = tips::Crash::None;  // the collision this ride's review is about
 bool cashTip = false;  // this payment's whole tip goes to pocket cash (decided once, shown and paid alike)
 
@@ -1342,10 +1590,10 @@ void showRating(const tips::Ride& ride, const tips::Tip& t, bool cash) {
     r.score = static_cast<int>(p.total());
     r.stars = ridescore::stars(p.total());
     const tips::Crash worst = p.crashes > 0 ? static_cast<tips::Crash>(ridescore::worstHit()) : tips::Crash::None;
-    reviewCrash = tips::crashToMention(worst, ride);
-    r.review = reviewCrash == tips::Crash::None ? tips::review(ride) : tips::crashReview(reviewCrash);
+    reviewCrash = p.luggage > 0 ? tips::Crash::None : tips::crashToMention(worst, ride);
+    r.review = p.luggage > 0 ? tips::luggageReview() : reviewCrash == tips::Crash::None ? tips::review(ride) : tips::crashReview(reviewCrash);
     game::log(std::string("review: worst collision ") + tips::crashName(worst) + ", about " +
-              (reviewCrash == tips::Crash::None ? tips::note(ride) : tips::crashName(reviewCrash)) + ": " + r.review);
+              (p.luggage > 0 ? std::string("their suitcase") : reviewCrash == tips::Crash::None ? tips::note(ride) : tips::crashName(reviewCrash)) + ": " + r.review);
     r.from = job.payer.empty() ? tips::passengerName() : job.payer;
     const std::uint64_t trip = countedMs();  // (the duration shown is the real one)
     r.tripDuration = clock(rideMs());
@@ -1358,6 +1606,7 @@ void showRating(const tips::Ride& ride, const tips::Tip& t, bool cash) {
                             ridescore::kWaitMost);
     std::snprintf(text, sizeof(text), "%.0f m", job.stopMetres < 0 ? 0 : job.stopMetres);
     r.parts[4] = ratingPart("Drop-off", text, p.dropOff, ridescore::kDropOffMost);
+    if (p.luggage > 0) r.parts[4] = ratingPart("Drop-off", "Kept luggage", p.luggage, ridescore::kLuggagePoints);
     std::string car = "-";  // the car's weakest point
     if (job.carRead && ride.carWorst >= 1) car = "Good";
     else if (job.carRead) {
@@ -1380,7 +1629,8 @@ void showRating(const tips::Ride& ride, const tips::Tip& t, bool cash) {
         r.tipNote = t.why == tips::Tip::Why::NeverTips ? "doesn't tip" : t.why == tips::Tip::Why::Skipped ? "didn't tip this time" : "too unhappy";
     }
     rating = r;
-    ratingUntil = now() + kRatingMs;
+    ratingAt = now();
+    ratingUntil = ratingAt + kRatingMs;
 }
 
 long long gameNow() { return records::gameMinutes(game::clockDate()); }
@@ -1489,7 +1739,7 @@ std::string pendingSuspension;  // the notice, once the passengers are out: the 
 void pay() {
     const long long minutes = std::max(0LL, endRide());
     const float health = carHealth();
-    const int price = fare::settle(job.quote, job.healthAtPickup, health);
+    const int price = fare::settle(job.quote, job.healthAtPickup, health) * (job.luggageKept ? kFareIfKept : 100) / 100;
     const tips::Ride judgement = judged();
     const ridescore::Parts& parts = judgement.parts;
     const float score = parts.total();
@@ -1532,7 +1782,7 @@ void pay() {
     rr.fare = payment.price;
     rr.surge = std::min(job.quote.surge, payment.price);
     rr.premium = std::min(job.quote.premium, payment.price);
-    rr.fees = job.quote.feeTotal();
+    rr.fees = std::min(job.quote.feeTotal(), payment.price);
     rr.tip = payment.tip;
     rr.stars = ridescore::stars(score);
     rr.minutes = static_cast<int>(minutes);
@@ -1584,17 +1834,69 @@ void stepOut(Passenger& p) {
     if (job.hasDropSpot) game::walkTo(p.ped, job.dropSpot.position);
 }
 
+// Out of the car, with a suitcase in the trunk: they go and get it.
+void toUnload(Passenger& p, const Position& at) {
+    game::Trunk t;
+    p.luggage = Passenger::Case::ToUnload;
+    p.unloadUntil = now() + kUnloadMost;
+    if (!game::trunk(t)) return;
+    p.unloadCar = t.car;
+    walkToTrunk(p, at, t);
+    game::closePassengerDoors();
+    dispatchText = many() ? "Ryders are unloading" : "Ryder is unloading";
+}
+
+// Each tick until they have it, one way or the other.
+void unload(Passenger& p, const Position& at) {
+    game::Trunk t;
+    const bool car = game::trunk(t);
+    const float gone = car ? flat(t.car, p.unloadCar) : 0;
+    if (!p.shouted && (gone > kDroveOff || (gone > kDrivesOff && inCar() && !stopped()))) {
+        p.shouted = true;
+        remarks::outrage(p.ped);
+    }
+    if (gone > kDroveOff) {
+        job.luggageKept = true;
+        game::log("trunk: the car left with a Ryder's suitcase");
+        bags::take(p.ped);
+        p.luggage = Passenger::Case::None;
+        return;
+    }
+    if (car && t.usable && now() < p.unloadUntil) {
+        if (flat(t.car, p.trunkCar) > kRepositioned) {  // moved a little: once it stands again they follow it
+            p.trunkAt = 0;
+            p.trunkUntil = now() + kTrunkPatience;
+            if (stopped()) walkToTrunk(p, at, t);
+            return;
+        }
+        if ((p.trunkAt || now() < p.trunkUntil) && !atOpenTrunk(p, at, t)) return;
+    }
+    game::log(p.trunkAt ? "trunk: a suitcase taken out" : "trunk: not reached in time, they get the suitcase where they stand");
+    p.luggage = Passenger::Case::None;
+    game::standStill(p.ped, 15000);
+    p.takenOutAt = now();
+    bags::giveBack(p.ped);
+}
+
 void leave() {
     bool waiting = false;
     for (auto& p : job.passengers) {
         if (p.state != Passenger::State::Present) continue;
-        const bool seated = game::pedStatus(p.ped).seated;
+        const game::PedStatus s = game::pedStatus(p.ped);
+        const bool seated = s.seated;
         if (now() < p.leaveAt) {
             waiting = true;
         } else if (!p.out) {
             game::leaveVehicle(p.ped, false);
-            // As they open the door: a goodbye, kByeChance in 100, after a pause of up to kByePauseMs.
-            maybeSay(p.ped, kBye, kByeChance, kByePauseMs, "goodbye");
+            // As they open the door: a goodbye that fits the ryde, kByeChance in 100, after a pause of up to kByePauseMs.
+            const int stars = ridescore::stars(judged().parts.total());
+            if (rnd::between(1, 100) <= kByeChance) {
+                remarks::say(p.ped, remarks::goodbyes(stars), kByePauseMs, "goodbye after " + std::to_string(stars) + " stars");
+            }
+            if (const auto byes = remarks::driverGoodbyes(stars, game::pedIsMale(p.ped) == 1); !byes.empty() && !job.driverSaidBye) {
+                job.driverSaidBye = true;  // the driver's own, once, to the first one out
+                remarks::driverSays(p.ped, byes, kDriverByeMs, "goodbye after " + std::to_string(stars) + " stars");
+            }
             p.out = true;
             p.outAt = now();
             waiting = true;
@@ -1609,15 +1911,19 @@ void leave() {
             waiting = true;
         } else if (!seated && !p.bagBack) {
             p.bagBack = true;
-            if (bags::giveBack(p.ped)) waiting = true;
+            if (p.luggage == Passenger::Case::Loaded) waiting = true, toUnload(p, s.position);
+            else if (bags::giveBack(p.ped)) waiting = true;
             else stepOut(p);
-        } else if (!bags::settled(p.ped)) {
+        } else if (p.luggage == Passenger::Case::ToUnload) {
+            waiting = true;
+            unload(p, s.position);
+        } else if (!bags::settled(p.ped) || (p.takenOutAt && now() - p.takenOutAt < kTakenOutMs)) {
             waiting = true;  // they take it standing, then walk off (bags.cpp gives up after some seconds)
         } else {
             stepOut(p);
         }
     }
-    if (waiting) return;
+    if (waiting || !trunk::shut()) return;  // the lid shuts after the last suitcase; then the fare
     group(job.arrived);
     departures::add(job.arrived, job.hasDropSpot ? &job.dropSpot.position : nullptr, job.dropSpot.heading);
     job.arrived.clear();
@@ -1715,6 +2021,7 @@ void start(const config::Settings& s) {
     settingsToSave.clear();  // (read again from the file: what it says counts)
     spawner::reset();
     bags::takeAll();
+    trunk::letGo();
     waits::forgetAll();
     on = false;
     current = Stage::Standby;
@@ -1858,7 +2165,9 @@ void honk() {
             game::walkToPlayer(p.ped, paceOf(p));
         } else if (current == Stage::Boarding && !s.seated) {
             p.boardBy = std::max(p.boardBy, now() + 20000);
-            getIn(p);
+            game::Trunk t;
+            if (p.luggage != Passenger::Case::ToLoad) getIn(p);
+            else if (!p.trunkAt && game::trunk(t)) walkToTrunk(p, s.position, t);
         }
     }
 }
@@ -1884,6 +2193,8 @@ void updateGates() {
             if (p.ped.a != ped.a || p.ped.b != ped.b || !walking) continue;  // (out of the car: nowhere to send them)
             if (current == Stage::Approaching)
                 game::walkToPlayer(p.ped, paceOf(p));
+            else if (game::Trunk t; p.luggage == Passenger::Case::ToLoad && game::trunk(t))
+                walkToTrunk(p, game::pedStatus(p.ped).position, t);
             else
                 getIn(p);  // (the get-in order finds its own way, also for one of a party)
         }
@@ -1899,7 +2210,12 @@ void update() {
     saveSettings();
     updateExits();
     updateGates();
-    updateLines();
+    remarks::update();
+    if (!on || (current != Stage::Driving && current != Stage::StoppingAtDestination)) stories::stop();
+    stories::update(remarks::reacting());
+    if (current == Stage::StoppingAtDestination) calls::wrapUp();  // the phone away before they get out
+    if (!on || (current != Stage::Driving && current != Stage::StoppingAtDestination)) calls::stop();
+    calls::update(remarks::reacting());
     if (appAvailable()) updatePromos(), updateMail();
     if (!on) {
         updateImmunity();
@@ -1921,9 +2237,11 @@ void update() {
     if ((current != Stage::Standby || job.offeredAt) && (!pickupEnd.street || !dropEnd.street) && now() - streetsTriedAt > 3000)
         lookUpStreets();  // a far end's roads may load as you get nearer
     if (current == Stage::Approaching || current == Stage::Boarding) hurryInRain();
+    if (current < Stage::Driving) readVoices();
     measureWaiting(player);
     if (current == Stage::Driving || current == Stage::StoppingAtDestination) {
         measureRide();
+        reactToJolts();
         noteScore();
     }
     if (justAccepted) {
@@ -1973,7 +2291,7 @@ struct AppView {
     bool open = false;
     int page = 0;      // 0 Home, 1 Stats; onboarding: 2 welcome, 3 checklist, 4 the agreement; 5 Earnings, 6 an email,
                        // 7 Settings, 8 Ratings, 9 Ryde history, 10 a ryde's receipt
-    std::uint64_t pageSince = 0;  // when the page opened (the onboarding's animations)
+    std::uint64_t pageSince = 0;  // when the page opened (the onboarding's and the Earnings page's animations)
     int agreementTop = 0;         // the agreement's first line shown
     int tab = 0;       // the open tab: 0 Home, 1 Hot Zones, 2 Promotions, 3 Inbox, 4 Me (Left / Right)
     int focus = 0;     // Home: 0 the button, 1 the hot zone card, 2 the promotion card
@@ -2316,7 +2634,7 @@ void appInput(game::Input::Kind kind) {
             if (kind == I::AppUp) view.meRow = std::max(0, view.meRow - 1);
             else if (kind == I::AppDown) view.meRow = std::min(ui::kMeRows - 1, view.meRow + 1);
             else if (kind == I::AppSelect && view.meRow == ui::kMeStats && view.rowOn) view.page = 1, view.statsRow = 0;
-            else if (kind == I::AppSelect && view.meRow == ui::kMeEarnings) view.page = 5, view.allTime = false;
+            else if (kind == I::AppSelect && view.meRow == ui::kMeEarnings) go(5), view.allTime = false;
             else if (kind == I::AppSelect && view.meRow == ui::kMeRatings) view.page = 8, view.rydeNo = 0;
             else if (kind == I::AppSelect && view.meRow == ui::kMeHistory) view.page = 9, view.rydeNo = 0;
             else if (kind == I::AppSelect && view.meRow == ui::kMeSettings) view.page = 7, view.settingRow = 0;
@@ -2340,8 +2658,7 @@ void appInput(game::Input::Kind kind) {
         else if (kind == I::AppDown) pick(row + 1);
         else if (kind == I::AppSelect && view.page != 10) pick(row), view.receiptFrom = view.page, view.page = 10;
     } else if (view.page == 5) {
-        if (kind == I::AppUp) view.allTime = false;
-        else if (kind == I::AppDown) view.allTime = true;
+        if ((kind == I::AppUp && view.allTime) || (kind == I::AppDown && !view.allTime)) go(5), view.allTime = !view.allTime;
         else if (kind == I::AppBack || kind == I::AppLeft) view.page = 0;
     } else {
         if (kind == I::AppUp) view.statsRow = std::max(0, view.statsRow - 1);
@@ -2497,6 +2814,9 @@ void drawApp() {
         ui::AppCard::Summary& s = app.summary;
         s.shown = true;
         s.left = static_cast<float>(summaryUntil - now()) / kSummaryMs;
+        static std::uint64_t seen = 0, seenAt = 0;  // which shift's it is, and when the phone first showed it
+        if (seen != summaryUntil) seen = summaryUntil, seenAt = now();
+        s.ms = now() - seenAt;
         s.online = hud::duration(static_cast<std::uint64_t>(shiftGameMinutes) * 60000);
         s.earned = hud::money(sessionFares + sessionTips);
         s.tiles = {{"Fares", hud::money(sessionFares)}, {"Tips", hud::money(sessionTips)},
@@ -2667,6 +2987,7 @@ void drawApp() {
         const int n = static_cast<int>(me.recent.size()), row = rydeRow(me);
         if (view.page == 5) {
             app.earnings = pages::earnings(me, view.allTime, look);
+            app.earnings.ms = now() - view.pageSince;
         } else if (view.page == 10) {
             if (n > 0) app.rydes.push_back(pages::ryde(me, row, look));
             else view.page = app.page = view.receiptFrom;  // gone (another character): back to the list
@@ -2762,23 +3083,16 @@ float drawInfo() {
         for (const auto& f : job.quote.fees) view.fees.push_back({f.label, f.amount});
         const float trip = geometry::distance(job.pickup.stop.position, job.destination.stop.position);
         view.tripMetres = job.roadMetres > 0 ? job.roadMetres : trip;  // the trip by road when known
-        // Progress: how much nearer the drop-off the player is than the pickup was (straight lines). Further away than
-        // that (a detour, or a pickup behind the car), the bar's whole length grows to that distance, never shrinks.
         float progress = 0;
         Position player;
-        if (current == Stage::Driving && trip > 1 && game::playerPosition(player)) {
-            const float left = geometry::distance(player, job.destination.stop.position);
-            job.progressSpan = std::max({job.progressSpan, trip, left});
-            progress = 1 - left / job.progressSpan;
-        }
+        if (current == Stage::Driving && game::playerPosition(player)) progress = wayDone(player);
         if (current == Stage::StoppingAtDestination || current == Stage::Leaving) progress = 1;
         view.progress = std::max(0.0f, std::min(1.0f, progress));
         if (settings.showComfort && riding && ridescore::score().riding) {  // the last 30 s of the ryde score
-            constexpr std::uint64_t kNoteMs = 4000;
             const std::vector<float>& h = scoreHistory;
             view.score.assign(h.size() > kScoreShown ? h.end() - kScoreShown : h.begin(), h.end());
             const ridescore::Score& s = ridescore::score();
-            if (s.lastAt && now() - s.lastAt < kNoteMs) view.scoreNote = s.last;
+            if (s.lastAt && now() - s.lastAt < ui::kScoreNoteMs) view.scoreNote = s.last, view.scoreNoteMs = now() - s.lastAt;
         }
         if (pickingUp) view.target = job.pickup.stop.position;
         if (riding) view.target = job.destination.stop.position;
@@ -2821,10 +3135,12 @@ void drawPanel() {
             const std::uint64_t left = kOfferMs - std::min(kOfferMs, now() - job.offeredAt);
             r.left = static_cast<float>(left) / static_cast<float>(kOfferMs);
             r.seconds = static_cast<int>((left + 999) / 1000);
+            r.tick = static_cast<float>((1000 - left % 1000) % 1000) / 1000;
             r.open = std::min(1.0f, static_cast<float>(now() - requestShownAt) / kOpen);
         } else if (requestClosedAt && now() - requestClosedAt < kClose) {
             const std::uint64_t since = now() - requestClosedAt;
             lastRequest.open = since < hold ? 1.0f : 1 - static_cast<float>(since - hold) / kCollapse;
+            lastRequest.closedMs = since;
             lastRequest.accepted = requestEnd == RequestEnd::Accepted;
             lastRequest.declined = requestEnd == RequestEnd::Declined;
         }
@@ -2835,6 +3151,7 @@ void drawPanel() {
     }
     if (now() < ratingUntil) {
         const float top = below();
+        rating.ms = now() - ratingAt;
         bottom = top + ui::ratingPanel(rating, top);
     }
     for (auto b = bonuses.begin(); b != bonuses.end();) {  // a promotion just earned: under the rating
@@ -2864,7 +3181,7 @@ game::DriverApp driverApp() {
 Stage stage() { return current; }
 bool requestUp() { return on && job.offeredAt != 0; }
 
-// The debug window's sections for the mission: Ride, Demand here, Ryde score, Pickup, Drop-off, Car.
+// The debug window's sections for the mission: Ride, Demand here, Ryde score, Conversation, Pickup, Drop-off, Car.
 void addDebugLines(std::vector<ui::DebugSection>& sections) {
     char text[64];
     ui::DebugSection ride{"Ride", {}};
@@ -2979,6 +3296,34 @@ void addDebugLines(std::vector<ui::DebugSection>& sections) {
             rs.charts.push_back(chart);
         }
         sections.push_back(rs);
+    }
+
+    if (on && current != Stage::Standby && !presentPeds().empty()) {  // what the Ryders' voices have to tell each other
+        ui::DebugSection talk{"Conversation", {}};
+        const bool several = presentPeds().size() > 1;
+        const bool none = job.storyShared.rfind("Ryders share no", 0) == 0;
+        talk.rows.push_back({"Together", !several ? "one Ryder: a phone call" : job.storyShared.empty() ? "asking their voices" : job.storyShared.substr(7), false,
+                             none ? ui::kDebugAlert : 0u});
+        talk.rows.push_back({"Plan", job.talk.note});
+        if (!job.storyShared.empty()) {
+            const stories::Report& r = stories::report();
+            talk.rows.push_back({"Now", job.talk.state != talkplan::State::Begun || r.now.empty() ? "not begun" : r.now});
+            for (std::size_t i = 0; i < r.voices.size(); i++) {
+                const std::string who = "Ryder " + std::to_string(i + 1);
+                talk.rows.push_back({who + " tells", r.voices[i].first, true});
+                talk.rows.push_back({who + " answers", r.voices[i].second, true});
+            }
+        }
+        if (!several) {
+            const auto alone = presentPeds()[0];
+            talk.rows.push_back({"Now", job.talk.state == talkplan::State::Begun && !calls::now().empty() ? calls::now() : "not begun"});
+            const int phone = game::phoneState(alone);
+            talk.rows.push_back({"Phone", phone < 0 ? "none" : "state " + std::to_string(phone), true});
+            std::string tells;
+            for (const auto& s : stories::tellable(alone)) tells += (tells.empty() ? "" : ", ") + stories::plain(s);
+            talk.rows.push_back({"Ryder tells", tells.empty() ? "none" : tells, true});
+        }
+        sections.push_back(talk);
     }
 
     if (on && current != Stage::Standby) {  // each end: the place, its area and county, its street and crossing

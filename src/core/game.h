@@ -242,10 +242,29 @@ void enterVehicle(const PedHandle& ped, Seat seat, int ms, float speed = 1.0f);
 bool seatDoorOpen(Seat seat);  // the player's car's door for SEAT is open, or opening
 void placeInSeat(const PedHandle& ped, Seat seat);
 void leaveVehicle(const PedHandle& ped, bool immediately);
-// A line of the game's own ambient speech: the first of CONTEXTS (speech context hashes, e.g. 0x9C023ECA generic_greet)
-// the ped's voice has, said to the player (PLAY_PED_AMBIENT_SPEECH_NATIVE with its request filled as the game's scripts
-// fill it). The game picks the recording. False: none said (no such line in the voice, or the ped is gone).
-bool sayLine(const PedHandle& ped, std::initializer_list<std::uint32_t> contexts);
+// A line of the game's own ambient speech (CONTEXT: stories::lineId of its name), said to the player
+// (PLAY_PED_AMBIENT_SPEECH_NATIVE with its request filled as the game's scripts fill it). The game picks the recording.
+// INSIST: asked for the way the game's scripts ask for a line that must be said. False: refused.
+bool sayLine(const PedHandle& ped, std::uint32_t context, bool insist = false);
+PedHandle playerPed();  // the player's character, as one who can speak; empty when there is none
+void hush(const PedHandle& ped);  // breaks off what they are saying
+// The same as sayLine, said to another ped, or to nobody (an empty handle). TAKE: which recording of it, from 1; -1: any.
+// One the voice doesn't have stays silent.
+bool sayTo(const PedHandle& ped, const PedHandle& to, std::uint32_t context, bool insist, int take = -1);
+// A phone in the ped's hand, in one of the game's states of using it (4: looking at it, 7: at the ear); from one state to
+// another; put away again; the state it is in, -1 without one.
+void phoneOut(const PedHandle& ped, int state);
+void phoneTo(const PedHandle& ped, int state);
+void phoneAway(const PedHandle& ped);
+int phoneState(const PedHandle& ped);
+// Asks the game to load what the ped's phone use needs, for the states above. True once it's there, or when that can't be told.
+bool loadPhone(const PedHandle& ped);
+void unloadPhone();
+std::string phoneFacts(const PedHandle& ped);  // for the log: why a phone may not come out
+bool speaking(const PedHandle& ped);                       // saying anything at all
+bool saying(const PedHandle& ped, std::uint32_t context);  // saying this line
+// Whether the ped's voice has the line.
+bool hasLine(const PedHandle& ped, std::uint32_t context);
 // Holds a ped where it is (far away, the ground under it may not be loaded yet).
 void holdPed(const PedHandle& ped, bool hold);
 // This frame PED and THING don't bump into each other. Call every frame.
@@ -270,6 +289,13 @@ void startScenario(const PedHandle& ped, std::uint32_t scenario);
 bool inScenario(const PedHandle& ped);     // doing one, also while beginning or ending it
 void cutScenario(const PedHandle& ped);    // break it off without its ending (putting the sunscreen away takes 4 to 5 s)
 void stopTasks(const PedHandle& ped);      // drop all they do this instant; the pose may jump
+// The phone, map or drink a scenario put in a ped's hands. Breaking the scenario off drops it.
+struct HeldThing {
+    std::uint64_t a = 0, b = 0;
+};
+std::vector<HeldThing> inHands(const PedHandle& ped);  // none, one or two
+void hideThing(const HeldThing& thing);    // still there, but not to be seen
+void removeThing(const HeldThing& thing);  // out of the world, in a hand or not
 // The game's ped groups. The handle is empty if the game would not make one.
 struct GroupHandle {
     std::uint64_t a = 0, b = 0;
@@ -280,7 +306,7 @@ int addPedBlip(const PedHandle& ped);  // 0 when there is none
 // Back to an ordinary pedestrian. The mod must forget the ped afterwards.
 void releasePed(const PedHandle& ped);
 
-// ---- Shopping bags (see bags.h) --------------------------------------------------
+// ---- Bags and suitcases (see bags.h) --------------------------------------------------
 struct BagHandle {
     std::uint64_t a = 0, b = 0;
 };
@@ -288,13 +314,28 @@ struct BagModel {
     const char* name;      // the game's name of the model
     std::uint64_t key;     // its key (ViceHook's menu/spawnlist.h)
     std::uint32_t carry;   // the game's way of carrying it
+    // For what the game has no way of carrying: we fix it to the hand ourselves, this far below it and away from the body (metres);
+    // CARRY is then for an unseen briefcase in the same hand, which gives the arm its pose.
+    bool ours = false;
+    float drop = 0, out = 0;
 };
 void prepareBag(const BagModel& model, const PedHandle& ped);  // asks the game to load the way of carrying it
 bool bagReady(const BagModel& model, const PedHandle& ped);    // it is loaded
 bool makeBag(const BagModel& model, const PedHandle& ped, BagHandle& out);  // beside PED. Takes a few frames: only from the spawning script
 void handOverBag(const BagModel& model, const BagHandle& bag, const PedHandle& ped);  // into PED's left hand, a moment later
-bool holdsBag(const BagHandle& bag, const PedHandle& ped);
+bool holdsBag(const BagHandle& bag, const PedHandle& ped);  // call it every frame after handing over: ours are fixed to the hand here
 void removeBag(const BagHandle& bag);               // out of the hand it is in, if any, and out of the world
+
+// ---- The trunk of the ryde's car (see trunk.h) --------------------------------------
+struct Trunk {
+    bool usable = false;  // it has a lid at the back that isn't broken off
+    float open = 0;       // the lid: 0 shut to 1
+    Position car, behind; // the car's middle, and where to stand to reach in
+    float heading = 0;
+};
+bool trunk(Trunk& out);      // of the car the player is in, or was in last; false when there is none
+void moveTrunk(bool open);   // opens or shuts the lid
+void faceTowards(const PedHandle& ped, const Position& at, int ms);
 
 // ---- Road distance ---------------------------------------------------------------
 // The driving distance between two points from the game's route planner, nothing shown on the map. It takes a few
@@ -400,9 +441,18 @@ void deleteFile(const char* file);  // for good; nothing happens when there is n
 void notify(const std::string& text);
 
 // Notification sounds, played like a phone's (not placed in the world).
-enum class Sound { RideRequest, LogOn, LogOff, Pickup, RideComplete, RydeAccepted };  // the order of the clips in sound_vicehook.cpp
+enum class Sound { RideRequest, LogOn, LogOff, Pickup, RideComplete, RydeAccepted, CallDial, CallRingback, CallEnd, Ringtone };  // the order of the clips in sound_vicehook.cpp
 void setSoundVolume(int percent);  // 0 = silent
 void playSound(Sound sound);
+constexpr int kRingtones = 12;  // Sound::Ringtone is the first, the others follow it
+constexpr Sound ringtone(int which) { return static_cast<Sound>(static_cast<int>(Sound::Ringtone) + which); }
+void stopSound(Sound sound);  // the last one of these, if it still plays
+// Where the Ryder's phone is: its sounds are heard from there, quieter with distance from the camera. Given each frame
+// while it can be heard, and before its first sound.
+void phoneSoundsAt(const Position& at);
+// One of the phrases of walla.h: the muffled voice on the other end of a Ryder's phone.
+void playWalla(int phrase);
+void stopWalla();
 void stopSounds();
 void log(const std::string& text);
 

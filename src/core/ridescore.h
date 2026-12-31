@@ -19,6 +19,7 @@ constexpr float kBumpLimit = 0.6f, kBumpHard = 1.0f, kBumpViolent = 1.5f;  // g 
 constexpr float kIncidentPoints[3] = {2, 4, 7};
 constexpr float kDrivingMost = 35, kCrashMost = 70;
 constexpr float kLateMost = 25, kCarMost = 20, kWaitMost = 15, kDropOffMost = 10;
+constexpr float kLuggagePoints = 100;
 constexpr float kEarnedPerSecond = 0.25f;
 
 struct Score {
@@ -28,6 +29,7 @@ struct Score {
     int incidents[3] = {0, 0, 0};    // charged: firm, hard, violent
     int hits[5] = {0, 0, 0, 0, 0};   // scrapes, bumps, crashes, bad crashes, wrecks (finished ones)
     int excused = 0;                 // hit while stopped
+    int felt[2] = {0, 0};            // times the passengers felt a bump (a landing or a dip, or a light hit) and a crash
     std::string last = "-";          // the last loss: "Hard braking -4"
     std::uint64_t lastAt = 0;        // and when (0: none yet)
 };
@@ -48,6 +50,7 @@ float crashPoints(float intensity);  // before the sensitivity
 
 struct Parts {  // points off
     float driving = 0, crashes = 0, late = 0, car = 0, wait = 0, dropOff = 0;
+    float luggage = 0;               // driven off with their suitcase: kLuggagePoints, nothing left
     float total() const;             // 0..100, what is left
     Parts stricter(float x) const;   // late, car, wait and drop-off x X, each at most what it can cost
     Parts rounded() const;           // whole points: what is shown adds up to the score the stars come from

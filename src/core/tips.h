@@ -49,6 +49,7 @@ std::string review(const Ride& r);
 enum class Crash { None, Bump, Crash, Bad, Wreck };
 Crash crashToMention(Crash worst, const Ride& r);  // None: the review is about the rest of the ride
 std::string crashReview(Crash crash);                 // 55 lines for each, none of the last 20 of its kind again
+std::string luggageReview();                          // the driver left with their suitcase
 const char* crashName(Crash crash);                   // "bad crash" (log)
 
 struct Tip {

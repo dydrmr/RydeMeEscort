@@ -11,6 +11,11 @@ namespace config {
 
 struct Settings {
     bool debug = false;  // hidden: not in the ini written for players, read when added by hand
+    // Hidden the same way, and off without Debug=1 (load() sees to that): every ryde has this many Ryders (1 to 3, 0: as
+    // usual); every ryde has its conversation; a Ryder alone, on a call that comes in, that they dial.
+    int forceRyders = 0;
+    int forceLuggage = 0;  // every Ryder, anywhere: 1 a suitcase, 2 a briefcase, 3 a duffle bag
+    bool forceConversation = false, forceIncomingCall = false, forceOutgoingCall = false;
     std::string missionKey = "M";
     std::string declineKey = "P";  // turns a ryde request down
     std::string honkKey = "E";
@@ -52,7 +57,7 @@ constexpr int kLeastHud = 50, kMostHud = 125;
 // layout, keeping its values (the old one is RydeMeEscort.ini.bak until that is done).
 Settings load();
 // The grouped file for an old one: each setting the template has takes the old file's value; settings no longer used
-// are dropped. A Debug that is on is kept, though the template leaves it out. CRLF line ends, as Notepad writes.
+// are dropped. A Debug that is on is kept, though the template leaves it out, with the Force settings. CRLF line ends, as Notepad writes.
 std::string upgraded(const std::string& old);
 // Settings changed in the phone app, "MinDistance" "805" each: written into the file, everything else in it kept (comments
 // too). False when it can't be read or written.

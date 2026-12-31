@@ -29,6 +29,7 @@ struct Waiter {
     Step step = Step::Starting;
     std::uint64_t since = 0;
     std::uint64_t outAt = 0;  // not in the scenario since (0: in it)
+    std::vector<game::HeldThing> hidden;  // what they had in hand, gone from sight; removed once the scenario let go of it
 };
 std::vector<Waiter> all;
 
@@ -42,6 +43,21 @@ void enter(Waiter& w, Waiter::Step step) {
     w.step = step;
     w.since = game::milliseconds();
     w.outAt = 0;
+}
+
+// Breaking off drops what they hold on the ground: it vanishes from their hand instead, as if put in a pocket.
+void hideHeld(Waiter& w) {
+    for (const game::HeldThing& t : game::inHands(w.ped)) {
+        const bool known = std::any_of(w.hidden.begin(), w.hidden.end(), [&](const game::HeldThing& h) { return h.a == t.a && h.b == t.b; });
+        if (known) continue;
+        game::hideThing(t);
+        w.hidden.push_back(t);
+    }
+}
+
+void removeHeld(Waiter& w) {
+    for (const game::HeldThing& t : w.hidden) game::removeThing(t);
+    w.hidden.clear();
 }
 
 void note(const Waiter& w, const std::string& what) { game::log(std::string("waiting: ") + w.wait->name + " " + what); }
@@ -102,6 +118,7 @@ void begin(const game::PedHandle& ped, const std::vector<std::string>& types, in
 void finish(const game::PedHandle& ped) {
     const auto w = of(ped);
     if (w == all.end() || (w->step != Waiter::Step::Starting && w->step != Waiter::Step::Going)) return;
+    hideHeld(*w);
     game::cutScenario(ped);  // also when not seen doing it yet: it may be about to begin
     enter(*w, Waiter::Step::Finishing);
 }
@@ -113,19 +130,26 @@ bool done(const game::PedHandle& ped) {
 
 void forget(const game::PedHandle& ped) {
     const auto w = of(ped);
-    if (w != all.end()) all.erase(w);
+    if (w == all.end()) return;
+    removeHeld(*w);
+    all.erase(w);
 }
 
-void forgetAll() { all.clear(); }
+void forgetAll() {
+    for (Waiter& w : all) removeHeld(w);
+    all.clear();
+}
 
 void update() {
-    all.erase(std::remove_if(all.begin(), all.end(), [](const Waiter& w) { return !game::pedStatus(w.ped).exists; }), all.end());
+    for (std::size_t i = all.size(); i-- > 0;)
+        if (!game::pedStatus(all[i].ped).exists) removeHeld(all[i]), all.erase(all.begin() + static_cast<std::ptrdiff_t>(i));
     for (Waiter& w : all) {
         using Step = Waiter::Step;
         if (w.step == Step::Done) continue;
         const std::uint64_t t = game::milliseconds(), waited = t - w.since;
         const std::string after = " after " + std::to_string(waited) + " ms";
         const bool active = game::inScenario(w.ped);
+        if (w.step == Step::Finishing || w.step == Step::Stopped) hideHeld(w);  // taken out only now
         if (active) w.outAt = 0;
         else if (!w.outAt) w.outAt = t;
         const std::uint64_t out = active ? 0 : t - w.outAt;
@@ -137,9 +161,9 @@ void update() {
             if (out > kGapMs) note(w, "ended by itself" + after), over = true;
         } else if (w.step == Step::Finishing) {
             if (out > kOutMs) {
-                note(w, "cut short" + after), over = true;
+                note(w, "cut short" + after + ", things in hand: " + std::to_string(w.hidden.size())), over = true;
             } else if (waited > kFinishMs) {
-                note(w, "not cut short in time: stopped");
+                note(w, "not cut short in time: stopped, things in hand: " + std::to_string(w.hidden.size()));
                 game::stopTasks(w.ped);
                 enter(w, Step::Stopped);
             }
@@ -147,6 +171,7 @@ void update() {
             over = true;
         }
         if (!over) continue;
+        removeHeld(w);
         enter(w, Step::Done);
         game::standStill(w.ped, 600000);  // until they are told to walk
     }

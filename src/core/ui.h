@@ -37,6 +37,8 @@ void debugWindow(const std::vector<DebugSection>& sections);
 // FrostedPanels in the ini: the game blurred behind the driver and rating panels (ViceHook drawBlur, in_frame=1).
 void setFrosted(bool on);
 void setHudScale(float scale);  // the panels' size, 1 as designed (HudSize in the ini)
+// For the animations' clocks (milliseconds since something showed): long over, everything in its place.
+constexpr std::uint64_t kSettled = ~0ull;
 // The mission panel: a title bar (with the time of day), a progress bar, a headline, the route and the estimated fare.
 struct Charge {
     std::string label, amount;  // "Surge", "$16"
@@ -49,6 +51,12 @@ struct Stop {
     std::string area;         // under the name: "Shore Dr, Ocean Beach, Vice Beach"; empty: no line
     bool active = false;      // the leg being driven now: filled badge, bold name
 };
+struct Headline {  // the big line under the title bar, with what is drawn before and after it
+    Glyph glyph = Glyph::None;
+    int arrow = 0;            // Glyph::Arrow: 0 ahead, 1 ahead right ... 7 ahead left
+    std::string text, note;   // "0.3 mi" "right", or "Stop at the marker"
+    bool warning = false;     // in red
+};
 struct Panel {
     std::string title;
     std::string clock;                // "14:05" or "2:05 pm", at the right of the title bar
@@ -56,10 +64,8 @@ struct Panel {
     std::string total;                // their sum, "$68"
     bool progressBar = false;         // drawn under the title bar once there is a ride
     float progress = 0;               // 0..1 of the trip
-    Glyph glyph = Glyph::None;
-    int arrow = 0;                    // Glyph::Arrow: 0 ahead, 1 ahead right ... 7 ahead left
-    std::string headline, headlineNote;  // "0.3 mi" "right", or "Stop at the marker"
-    bool warning = false;             // headline in red
+    Headline headline, headlineBefore;  // the one before it fades out as it fades in
+    float headlineSwap = 1;           // 0..1: how far that is; 1: done
     std::string trip;                 // "2.6 mi trip", at the right of the headline
     bool spinner = false;             // a turning ring of dots at the right of the headline (searching)
     float spinnerTurn = 0;            // 0..1, its position in the turn
@@ -67,8 +73,10 @@ struct Panel {
     // The ryde score over the last 30 s (ShowComfort=1, during a ride): oldest first, 0..100; empty: no section.
     std::vector<float> score;
     std::size_t scoreSlots = 120;     // points a full chart holds (4 a second); a shorter list fills from the right
-    std::string scoreNote;            // "Hard braking -4", for a few seconds after a loss
+    std::string scoreNote;            // "Hard braking -4", for kScoreNoteMs after a loss
+    std::uint64_t scoreNoteMs = 1000;  // since the loss: the note pops in, and fades out at the end
 };
+constexpr std::uint64_t kScoreNoteMs = 4000;
 float missionPanel(const Panel& panel);  // top left, scales with the screen height; returns its height (design px)
 // The RydeMe Escort app (while its phone tile has focus): status, the log on / off button, totals and the rating.
 struct AppCard {
@@ -168,6 +176,7 @@ struct AppCard {
         };
         std::vector<Row> rows, places;  // where the money came from; the best neighbourhoods
         std::string bestHour;           // "Fridays, 22:00"; empty: none yet
+        std::uint64_t ms = kSettled;    // since the page opened, or switched between the two: the bars grow in
     } earnings;
     // The rydes in detail, newest first, on the Ratings and Ryde history pages (8 and 9; RYDEROW the highlighted one), and
     // the open receipt alone (10).
@@ -197,6 +206,7 @@ struct AppCard {
         float ratingBefore = 5, ratingAfter = 5;
         int ratedThisShift = 0, fiveStars = 0;
         float left = 1;                  // how much of its time is left, 1 to 0 (the bar at the bottom)
+        std::uint64_t ms = kSettled;     // since it was first seen: the figures count up, then the rating slides
     } summary;
 };
 // The onboarding agreement as last drawn: the most its first line can be (scrolled to the end), and when the button is
@@ -224,6 +234,9 @@ struct RatingPanel {
     // No tip: "None", and why in place of the other two ("too unhappy").
     std::string tip, tipShare, tipPaidBy, tipNote;
     bool tipped = false;
+    // Since it showed: the panel eases open, the stars fill half by half (five of them glint), the points count up as
+    // the bars grow, and the tip lands last.
+    std::uint64_t ms = kSettled;
 };
 float ratingPanel(const RatingPanel& rating, float top);  // returns its height
 
@@ -240,8 +253,10 @@ struct RequestPanel {
     std::string key = "M", declineKey = "P";  // empty: no key, its pill is left out
     float left = 1;                      // time left, of the whole
     int seconds = 15;
+    float tick = 1;                      // 0..1 of the current second gone: the countdown pulses in the last five
     float open = 1;
     bool accepted = false, declined = false;
+    std::uint64_t closedMs = kSettled;   // since it was answered: "Accepted" pops
 };
 float requestPanel(const RequestPanel& r, float top);
 

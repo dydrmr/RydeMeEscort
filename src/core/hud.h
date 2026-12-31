@@ -32,6 +32,7 @@ struct View {
     std::vector<game::Position> walkers;  // passengers on their way to the car
     std::vector<float> score;             // the ryde score, last 30 s (ShowComfort); empty: not shown
     std::string scoreNote;                // what it just lost points for
+    std::uint64_t scoreNoteMs = 1000;     // and how long ago
 };
 
 // "$1,234,567": dollars with thousands separators.

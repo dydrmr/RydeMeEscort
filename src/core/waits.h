@@ -1,5 +1,5 @@
 // What Ryders do while they wait at the pickup: on their phone, arms crossed, sunscreen at the beach ... Each is one of the
-// game's own scenarios, which brings the phone, map or cigarette along and puts it away again when it ends.
+// game's own scenarios, which brings the phone, map or cigarette along. Cut short, it would drop it: it vanishes instead.
 #pragma once
 #include <cstdint>
 #include <string>

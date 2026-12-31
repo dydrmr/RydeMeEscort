@@ -34,6 +34,9 @@ bool isLodging(const std::string& type);
 bool isAttraction(const std::string& type);
 // For the bags Ryders carry (bags.h): narrower than the categories, which put liquor and gun shops with these.
 bool isGrocery(const std::string& type);  // grocery, supermarket
+bool isOffice(const std::string& type);
+bool isMarina(const std::string& type);
+bool isHome(const std::string& type);     // a house or an apartment
 bool isRetail(const std::string& type);   // retail, shopping, mall
 bool isBeach(const std::string& type);  // only the word "beach"
 bool isGym(const std::string& type);    // only the word "gym"

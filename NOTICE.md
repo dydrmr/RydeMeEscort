@@ -42,6 +42,10 @@ Authors, https://github.com/schibsted/schibsted-grotesk, SIL Open Font License 1
 The ride's GPS route (`startRouteIn` in `src/vicehook/game_vicehook.cpp`) follows VISE's `core/src/gps_route.cpp`
 (github.com/letilav0/VISE, MIT, Copyright (c) 2026 letilav0).
 
+The voice on the other end of a Ryder's phone call (`src/vicehook/sounds/walla.h`) is computer speech made with Pocket TTS by
+Kyutai (huggingface.co/kyutai/pocket-tts, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), filtered to sound like a phone afterwards; its
+voices were set by samples from Kokoro-82M (huggingface.co/hexgrad/Kokoro-82M, Apache License 2.0). Neither model is included.
+
 `third_party/nlohmann/` is JSON for Modern C++ (github.com/nlohmann/json, MIT, Copyright (c) 2013-2022 Niels Lohmann:
 `third_party/nlohmann/LICENSE.MIT`).
 
